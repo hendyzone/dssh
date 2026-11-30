@@ -189,3 +189,96 @@ it("ignores the obsolete collapsed setting and delegates hiding to the parent", 
   expect(view.container.querySelector(".sidebar-collapsed")).toBeNull();
   expect(localStorage.getItem("dssh.sidebar.width")).toBe("220");
 });
+
+function startRename(path: string): HTMLInputElement {
+  fireEvent.contextMenu(screen.getByTitle(path));
+  fireEvent.click(screen.getByRole("menuitem", { name: "重命名文件夹" }));
+  return screen.getByLabelText<HTMLInputElement>("文件夹名称");
+}
+
+it("renames a folder through one save and migrates collapse, empty folders and ordering", async () => {
+  const changed = vi.fn();
+  const next = servers.map((server) => ({
+    ...server,
+    group: server.group?.replace("外网/公司", "外网/总部"),
+  }));
+  vi.mocked(invoke).mockResolvedValueOnce(next);
+  localStorage.setItem("dssh.sidebar.collapsed-groups", JSON.stringify(["外网/公司", "外网/公司/业务", "其他"]));
+  localStorage.setItem("dssh.sidebar.tree-layout", JSON.stringify({
+    folders: ["外网/公司/空文件夹"],
+    order: { "外网/公司": ["2"], "外网/公司/业务": ["1"], "": ["3"] },
+  }));
+  const options = { ...props(), onServersChanged: changed };
+  const view = render(<Sidebar {...options} />);
+  const input = startRename("外网/公司");
+  expect(input.value).toBe("公司");
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 2]);
+  fireEvent.change(input, { target: { value: "总部" } });
+  fireEvent.submit(input.form!);
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(next));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("servers_rename_folder", { from: "外网/公司", name: "总部" });
+  view.unmount();
+  render(<Sidebar {...options} servers={next} />);
+  expect(screen.getByTitle("外网/总部").getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByTitle("外网/总部"));
+  expect(screen.getByTitle("外网/总部/业务").getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByTitle("外网/总部/空文件夹")).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem("dssh.sidebar.tree-layout")!)).toEqual({
+    folders: ["外网/总部/空文件夹"],
+    order: { "外网/总部": ["2"], "外网/总部/业务": ["1"], "": ["3"] },
+  });
+});
+
+it("renames an empty folder locally and leaves the root menu unchanged", async () => {
+  localStorage.setItem("dssh.sidebar.tree-layout", JSON.stringify({
+    folders: ["空目录/子目录"],
+  }));
+  render(<Sidebar {...props()} />);
+  fireEvent.contextMenu(screen.getByText("全部连接"));
+  expect(screen.queryByRole("menuitem", { name: "重命名文件夹" })).toBeNull();
+  const input = startRename("空目录");
+  fireEvent.change(input, { target: { value: "备用目录" } });
+  fireEvent.submit(input.form!);
+  expect(await screen.findByTitle("备用目录/子目录")).toBeTruthy();
+  expect(screen.queryByTitle("空目录")).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("rejects invalid and sibling names, cancels with Escape, and treats the same name as a no-op", async () => {
+  localStorage.setItem("dssh.sidebar.tree-layout", JSON.stringify({
+    folders: ["外网/已有/子目录"],
+  }));
+  render(<Sidebar {...props()} />);
+  let input = startRename("外网/公司");
+  for (const [value, message] of [
+    ["  ", "不能包含斜杠"],
+    ["新/名", "不能包含斜杠"],
+    ["已有", "同级已有这个文件夹"],
+  ]) {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(input.form!);
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+  }
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByLabelText("文件夹名称")).toBeNull();
+  input = startRename("外网/公司");
+  fireEvent.submit(input.form!);
+  await waitFor(() => expect(screen.queryByLabelText("文件夹名称")).toBeNull());
+  expect(screen.getByTitle("外网/公司")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("keeps the original folder and local state when the connection save fails", async () => {
+  const changed = vi.fn();
+  vi.mocked(invoke).mockRejectedValueOnce("写入失败");
+  localStorage.setItem("dssh.sidebar.collapsed-groups", JSON.stringify(["外网/公司"]));
+  render(<Sidebar {...props()} onServersChanged={changed} />);
+  const input = startRename("外网/公司");
+  fireEvent.change(input, { target: { value: "总部" } });
+  fireEvent.submit(input.form!);
+  expect((await screen.findByRole("alert")).textContent).toBe("写入失败");
+  expect(input.value).toBe("总部");
+  expect(screen.getByTitle("外网/公司").getAttribute("aria-expanded")).toBe("false");
+  expect(changed).not.toHaveBeenCalled();
+});

@@ -204,6 +204,36 @@ mod pasted_key_tests {
     }
 
     #[test]
+    fn renames_saved_folders_and_descendants_without_changing_connection_fields() {
+        let make = |id: &str, group: Option<&str>| {
+            serde_json::from_value::<ServerRecord>(serde_json::json!({
+                "id": id, "name": id, "host": "example.test", "port": 22,
+                "username": "user", "authMethod": "publicKey", "keyPath": "synthetic-key",
+                "hasPassphrase": true, "group": group,
+            }))
+            .unwrap()
+        };
+        let mut records = vec![
+            make("direct", Some("Parent/Old")),
+            make("nested", Some(" Parent // Old / Child / Deep ")),
+            make("similar", Some("Parent/Older/Child")),
+            make("sibling", Some("Parent/Existing/Child")),
+            make("root", None),
+        ];
+        let untouched = serde_json::to_value(&records).unwrap();
+        for invalid in ["", " New / Place ", "Existing"] {
+            assert!(rename_server_groups(&mut records, "Parent/Old", invalid).is_err());
+            assert_eq!(serde_json::to_value(&records).unwrap(), untouched);
+        }
+        assert!(!rename_server_groups(&mut records, "Parent/Old", " Old ").unwrap());
+        assert!(rename_server_groups(&mut records, "Parent/Old", " New ").unwrap());
+        let mut expected = untouched;
+        expected[0]["group"] = serde_json::json!("Parent/New");
+        expected[1]["group"] = serde_json::json!("Parent/New/Child/Deep");
+        assert_eq!(serde_json::to_value(&records).unwrap(), expected);
+    }
+
+    #[test]
     fn accepts_generated_keys_and_preserves_encryption() {
         use russh::keys::{ssh_key::LineEnding, Algorithm, PrivateKey};
         let key = PrivateKey::random(&mut rand::thread_rng(), Algorithm::Ed25519).unwrap();
@@ -294,6 +324,70 @@ pub async fn servers_move(
     record.group = group.filter(|value| !value.is_empty());
     write_all(&app, &all)?;
     Ok(all)
+}
+
+fn normalized_group(group: &str) -> String {
+    group
+        .split('/')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn folder_suffix<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    path.strip_prefix(folder)
+        .filter(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+}
+
+fn rename_server_groups(
+    records: &mut [ServerRecord],
+    from: &str,
+    name: &str,
+) -> Result<bool, ServersError> {
+    let from = normalized_group(from);
+    let name = name.trim();
+    if from.is_empty()
+        || matches!(name, "" | "." | "..")
+        || name.chars().any(|c| matches!(c, '/' | '\\' | '\0'..='\u{001f}'))
+    {
+        return Err(ServersError::Other("请输入有效的文件夹名称".into()));
+    }
+    let to = match from.rsplit_once('/') {
+        Some((parent, _)) => format!("{parent}/{name}"),
+        None => name.to_owned(),
+    };
+    if to == from {
+        return Ok(false);
+    }
+    if records.iter().any(|record| {
+        let path = normalized_group(record.group.as_deref().unwrap_or_default());
+        folder_suffix(&path, &to).is_some()
+    }) {
+        return Err(ServersError::Other("同级已有这个文件夹".into()));
+    }
+    let mut changed = false;
+    for record in records {
+        let path = normalized_group(record.group.as_deref().unwrap_or_default());
+        if let Some(suffix) = folder_suffix(&path, &from) {
+            record.group = Some(format!("{to}{suffix}"));
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
+pub async fn servers_rename_folder(
+    app: AppHandle,
+    from: String,
+    name: String,
+) -> Result<Vec<ServerRecord>, ServersError> {
+    let mut records = read_all(&app)?;
+    if rename_server_groups(&mut records, &from, &name)? {
+        write_all(&app, &records)?;
+    }
+    Ok(records)
 }
 
 /// 新增/更新服务器。password/passphrase 为 Some 时更新 keyring（空字符串表示清除）。

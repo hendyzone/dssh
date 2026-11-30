@@ -56,7 +56,7 @@ export function buildServerTree(
   }
   const sort = (node: ServerGroupNode) => {
     node.children.sort((a, b) => a.name.localeCompare(b.name));
-    const ids = order[node.path] ?? [];
+    const ids = Object.hasOwn(order, node.path) ? order[node.path] : [];
     node.servers.sort((a, b) => {
       const ai = ids.indexOf(a.id),
         bi = ids.indexOf(b.id);
@@ -80,4 +80,29 @@ export function groupSuggestions(servers: ServerEntry[]): string[] {
     parts.forEach((_, index) => paths.add(parts.slice(0, index + 1).join("/")));
   }
   return [...paths].sort((a, b) => a.localeCompare(b));
+}
+
+export function validateFolderName(value: string): string {
+  const name = value.trim();
+  if (!name || name === "." || name === ".." || /[\\/\x00-\x1f]/.test(name)) {
+    throw new Error("请输入文件夹名称，不能包含斜杠或控制字符");
+  }
+  return name;
+}
+
+export function isInFolder(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(folder + "/");
+}
+
+export function renameFolderPath(path: string, from: string, to: string): string {
+  const normalized = groupParts(path).join("/");
+  return isInFolder(normalized, from) ? to + normalized.slice(from.length) : path;
+}
+
+export function renameFolderPaths(paths: Iterable<string>, from: string, to: string): string[] {
+  return [...new Set(
+    [...paths]
+      .filter((path) => !isInFolder(groupParts(path).join("/"), to))
+      .map((path) => renameFolderPath(path, from, to)),
+  )];
 }
