@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ServerEntry } from "../types";
-import { groupParts } from "./serverGroups";
+import {
+  groupParts,
+  isInFolder,
+  renameFolderPath,
+  renameFolderPaths,
+  validateFolderName,
+} from "./serverGroups";
 
 interface Layout {
   folders: string[];
@@ -51,19 +57,61 @@ export function useServerTreeEditing(
     localStorage.setItem(KEY, JSON.stringify(next));
     setLayout(next);
   };
-  const addFolder = (parent: string, name: string) => {
-    name = name.trim();
-    if (!name || name === "." || name === ".." || /[\\/\x00-\x1f]/.test(name))
-      throw new Error("请输入文件夹名称，不能包含斜杠或控制字符");
-    const path = parent ? `${parent}/${name}` : name;
-    const existing = [
-      ...layout.folders,
-      ...servers.map((s) => groupParts(s.group).join("/")),
-    ];
-    if (existing.some((p) => p === path || p.startsWith(path + "/")))
+  const ensureFolderAvailable = (path: string) => {
+    if ([...layout.folders, ...servers.map((server) => server.group)].some(
+      (group) => isInFolder(groupParts(group).join("/"), path),
+    )) {
       throw new Error("同级已有这个文件夹");
+    }
+  };
+  const addFolder = (parent: string, value: string) => {
+    const name = validateFolderName(value);
+    const path = parent ? `${parent}/${name}` : name;
+    ensureFolderAvailable(path);
     saveLayout({ ...layout, folders: [...layout.folders, path] });
     return path;
+  };
+  const renameFolder = async (from: string, value: string): Promise<string | undefined> => {
+    if (locked.current) return;
+    const name = validateFolderName(value);
+    const separator = from.lastIndexOf("/");
+    const to = from.slice(0, separator + 1) + name;
+    if (to === from) return;
+    ensureFolderAvailable(to);
+    const hasConnections = servers.some(
+      (server) => isInFolder(groupParts(server.group).join("/"), from),
+    );
+    if (hasConnections && !onChanged) throw new Error("无法保存连接分组");
+
+    const next: Layout = {
+      folders: renameFolderPaths(layout.folders, from, to),
+      order: Object.fromEntries(
+        Object.entries(layout.order)
+          .filter(([path]) => !isInFolder(groupParts(path).join("/"), to))
+          .map(([path, ids]) => [renameFolderPath(path, from, to), ids]),
+      ),
+    };
+    locked.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = hasConnections
+        ? await invoke<ServerEntry[]>("servers_rename_folder", { from, name })
+        : undefined;
+      try {
+        saveLayout(next);
+      } catch (reason) {
+        // A saved connection rename has already taken effect on disk.
+        if (!updated) throw reason;
+        setLayout(next);
+        setError("连接分组已改名，无法保存本机文件夹和排序。");
+      }
+      if (updated) onChanged?.(updated);
+      return to;
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
   };
   const move = async (id: string, destination: Drop) => {
     if (locked.current || !onChanged) return;
@@ -79,13 +127,11 @@ export function useServerTreeEditing(
         .filter((s) => groupParts(s.group).join("/") === group && s.id !== id)
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((s) => s.id);
+      const groupOrder = Object.hasOwn(layout.order, group) ? layout.order[group] : [];
+      const oldOrder = Object.hasOwn(layout.order, oldGroup) ? layout.order[oldGroup] : [];
       const sorted = [
-        ...(layout.order[group] ?? []).filter((other) =>
-          inGroup.includes(other),
-        ),
-        ...inGroup.filter(
-          (other) => !(layout.order[group] ?? []).includes(other),
-        ),
+        ...groupOrder.filter((other) => inGroup.includes(other)),
+        ...inGroup.filter((other) => !groupOrder.includes(other)),
       ];
       const index = destination.anchor
         ? sorted.indexOf(destination.anchor)
@@ -108,9 +154,7 @@ export function useServerTreeEditing(
         ],
         order: {
           ...layout.order,
-          [oldGroup]: (layout.order[oldGroup] ?? []).filter(
-            (other) => other !== id,
-          ),
+          [oldGroup]: oldOrder.filter((other) => other !== id),
           [group]: sorted,
         },
       });
@@ -194,6 +238,7 @@ export function useServerTreeEditing(
   return {
     layout,
     addFolder,
+    renameFolder,
     error,
     busy,
     drop,

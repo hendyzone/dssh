@@ -6,7 +6,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useState, useRef } from "react";
 import type { MouseEvent } from "react";
 import { useServerTreeEditing } from "../lib/useServerTreeEditing";
-import { buildServerTree, type ServerGroupNode } from "../lib/serverGroups";
+import {
+  buildServerTree,
+  renameFolderPaths,
+  type ServerGroupNode,
+} from "../lib/serverGroups";
 import { useSidebarWidth } from "../lib/useSidebarWidth";
 import logoUrl from "../assets/logo.png";
 import { version } from "../../src-tauri/tauri.conf.json";
@@ -53,7 +57,7 @@ export default function Sidebar({
   const [groupingMessage, setGroupingMessage] = useState("");
   const [recentOpen, setRecentOpen] = useState(true);
   const autoGroup = async () => {
-    if (groupingLock.current || !onServersChanged) return;
+    if (groupingLock.current || editing.busy || !onServersChanged) return;
     groupingLock.current = true;
     setGrouping(true);
     setGroupingMessage("");
@@ -70,7 +74,7 @@ export default function Sidebar({
   };
   const [cloneError, setCloneError] = useState("");
   const cloneServer = async (server: ServerEntry) => {
-    if (cloneBusy.current) return;
+    if (cloneBusy.current || editing.busy) return;
     cloneBusy.current = true;
     setContextMenu(undefined);
     setCloneError("");
@@ -92,15 +96,22 @@ export default function Sidebar({
     x: number;
     y: number;
   } | null>(null);
-  const [newFolder, setNewFolder] = useState<{
+  const [folderEdit, setFolderEdit] = useState<{
     parent: string;
     name: string;
+    path?: string;
   } | null>(null);
   const [folderError, setFolderError] = useState("");
   const createFolder = (parent: string) => {
     setFolderMenu(null);
     setFolderError("");
-    setNewFolder({ parent, name: "" });
+    setFolderEdit({ parent, name: "" });
+  };
+  const renameFolder = (path: string) => {
+    const separator = path.lastIndexOf("/");
+    setFolderMenu(null);
+    setFolderError("");
+    setFolderEdit({ path, parent: path.slice(0, Math.max(0, separator)), name: path.slice(separator + 1) });
   };
   const { width, dragging, separatorProps } = useSidebarWidth();
   const [query, setQuery] = useState("");
@@ -404,62 +415,75 @@ export default function Sidebar({
           placeholder="搜索名称 / 地址 / 分组…"
         />
       </div>
-      {newFolder && (
+      {folderEdit && (
         <form
           className="tree-folder-form"
-          onSubmit={(event) => {
+          key={folderEdit.path ? "rename:" + folderEdit.path : "create"}
+          onSubmit={async (event) => {
             event.preventDefault();
+            if (editing.busy || groupingLock.current || cloneBusy.current) return;
             try {
-              editing.addFolder(newFolder.parent, newFolder.name);
-              setCollapsed(
-                (previous) =>
-                  new Set(
-                    [...previous].filter(
-                      (path) =>
-                        path !== newFolder.parent &&
-                        !newFolder.parent.startsWith(path + "/"),
+              if (folderEdit.path) {
+                const from = folderEdit.path;
+                const to = await editing.renameFolder(from, folderEdit.name);
+                if (to) {
+                  setCollapsed((previous) => new Set(renameFolderPaths(previous, from, to)));
+                  setQuery("");
+                }
+              } else {
+                editing.addFolder(folderEdit.parent, folderEdit.name);
+                setCollapsed(
+                  (previous) =>
+                    new Set(
+                      [...previous].filter(
+                        (path) =>
+                          path !== folderEdit.parent &&
+                          !folderEdit.parent.startsWith(path + "/"),
+                      ),
                     ),
-                  ),
-              );
-              setQuery("");
-              setNewFolder(null);
+                );
+                setQuery("");
+              }
+              setFolderEdit(null);
             } catch (error) {
-              setFolderError(
-                error instanceof Error ? error.message : "保存文件夹失败",
-              );
+              setFolderError(error instanceof Error ? error.message : String(error));
             }
           }}
         >
           <small>
-            {newFolder.parent
-              ? `在 ${newFolder.parent} 下新建`
+            {folderEdit.path ? `重命名 ${folderEdit.path}` : folderEdit.parent
+              ? `在 ${folderEdit.parent} 下新建`
               : "新建根文件夹"}
           </small>
           <Input
             autoFocus
+            disabled={editing.busy}
+            onFocus={folderEdit.path ? (event) => event.currentTarget.select() : undefined}
             aria-label="文件夹名称"
-            value={newFolder.name}
-            onChange={(event) =>
-              setNewFolder({ ...newFolder, name: event.target.value })
-            }
+            value={folderEdit.name}
+            onChange={(event) => {
+              setFolderError("");
+              setFolderEdit({ ...folderEdit, name: event.target.value });
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setNewFolder(null);
+                setFolderEdit(null);
               }
             }}
             placeholder="文件夹名称"
           />
           {folderError && <small role="alert">{folderError}</small>}
           <div>
-            <Button variant="outline" size="sm" type="submit">
-              创建
+            <Button variant="outline" size="sm" type="submit" disabled={editing.busy}>
+              {folderEdit.path ? "重命名" : "创建"}
             </Button>
             <Button
               variant="outline"
               size="sm"
               type="button"
-              onClick={() => setNewFolder(null)}
+              disabled={editing.busy}
+              onClick={() => setFolderEdit(null)}
             >
               取消
             </Button>
@@ -538,7 +562,7 @@ export default function Sidebar({
       )}
       {cloneError && <small role="alert">{cloneError}</small>}
       {editing.error && <small role="alert">{editing.error}</small>}
-      {editing.busy && <small role="status">正在保存移动…</small>}
+      {editing.busy && <small role="status">{folderEdit?.path ? "正在保存重命名…" : "正在保存移动…"}</small>}
       {editing.dragName && (
         <div className="tree-drag-hint" role="status">
           移动「{editing.dragName}」：拖到文件夹或连接之间，Esc 取消
@@ -593,6 +617,11 @@ export default function Sidebar({
           >
             新建连接
           </MenuItem>
+          {folderMenu.path && (
+            <MenuItem disabled={editing.busy || grouping} onClick={() => renameFolder(folderMenu.path)}>
+              重命名文件夹
+            </MenuItem>
+          )}
         </PositionedMenu>
       )}
       {contextMenu && (

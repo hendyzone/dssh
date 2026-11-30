@@ -180,6 +180,7 @@ pub fn run() {
             servers::servers_import_private_key,
             servers::servers_read_imported_key,
             servers::servers_move,
+            servers::servers_rename_folder,
             servers::servers_auto_group,
             servers::servers_upsert,
             servers::servers_delete,
