@@ -2,7 +2,7 @@ name: Android debug APK
 
 on:
   push:
-    branches: [main, task/T104]
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
