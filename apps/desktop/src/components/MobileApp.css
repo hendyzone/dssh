@@ -250,6 +250,15 @@ html[data-platform="android"] body {
 .mobile-terminal-stack .terminal-view {
   min-height: 0;
   padding: 3px 4px;
+  touch-action: none;
+}
+
+.mobile-terminal-bottom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+  min-height: 44px;
 }
 
 .mobile-terminal-keys {

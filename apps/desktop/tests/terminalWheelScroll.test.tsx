@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal, InputHandler } from "ghostty-web";
+import { attachTerminalTouch } from "../src/lib/terminalTouch";
 import type {
   Ghostty,
   GhosttyTerminal,
@@ -336,7 +337,7 @@ function setup({ tracking = true, alternate = false, sgr = true } = {}) {
     canvas.dispatchEvent(event);
     return event;
   };
-  return { terminal, data, wheel, smooth, scrollLines, settings };
+  return { terminal, host, canvas, data, wheel, smooth, scrollLines, settings };
 }
 
 describe("attachTerminalWheel with ghostty-web", () => {
@@ -401,5 +402,127 @@ describe("attachTerminalWheel with ghostty-web", () => {
     wheel({ deltaX: 99, deltaY: 0 });
     expect(data).not.toHaveBeenCalled();
     expect(scrollLines).not.toHaveBeenCalled();
+  });
+});
+
+describe("attachTerminalTouch with ghostty-web", () => {
+  function touchSetup(options: Parameters<typeof setup>[0] = {}) {
+    const view = setup({ tracking: false, ...options });
+    const controller = attachTerminalTouch(view.terminal, view.host, () => true);
+    cleanups.push(() => controller.dispose());
+    const focus = vi.fn();
+    view.canvas.addEventListener("touchend", focus);
+    const touch = (
+      type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
+      y: number,
+      time: number,
+      fingers = type === "touchend" || type === "touchcancel" ? 0 : 1,
+    ) => {
+      const point = { identifier: 1, clientX: 15, clientY: y };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        touches: { value: Array.from({ length: fingers }, () => point) },
+        changedTouches: { value: [point] },
+        timeStamp: { value: time },
+      });
+      view.canvas.dispatchEvent(event);
+      return event;
+    };
+    return { ...view, controller, focus, touch };
+  }
+
+  it("leaves short taps and stationary holds to the canvas, even at small line heights", () => {
+    const { terminal, touch, focus, scrollLines } = touchSetup();
+    terminal.renderer = { charWidth: 10, charHeight: 4 } as Terminal["renderer"];
+    touch("touchstart", 30, 0);
+    expect(touch("touchmove", 38, 20).defaultPrevented).toBe(false);
+    expect(touch("touchend", 38, 40).defaultPrevented).toBe(false);
+    touch("touchstart", 30, 100);
+    touch("touchend", 30, 900);
+    expect(focus).toHaveBeenCalledTimes(2);
+    expect(scrollLines).not.toHaveBeenCalled();
+  });
+
+  it("accumulates fractional rows and suppresses canvas focus after a scroll", () => {
+    const { touch, focus, scrollLines, data } = touchSetup();
+    touch("touchstart", 20, 0);
+    expect(touch("touchmove", 35, 20).defaultPrevented).toBe(true);
+    touch("touchmove", 68, 40); // 48 px → two older rows, 8 px left
+    touch("touchmove", 80, 60); // residual reaches one more row
+    expect(touch("touchend", 80, 200).defaultPrevented).toBe(true);
+    expect(scrollLines.mock.calls).toEqual([[-2], [-1]]);
+    expect(data).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+
+    touch("touchstart", 80, 250);
+    touch("touchmove", 40, 300);
+    touch("touchend", 40, 450);
+    expect(scrollLines).toHaveBeenLastCalledWith(2);
+  });
+
+  it.each([
+    { sgr: true, expected: "\x1b[<64;2;3M" },
+    { sgr: false, expected: "\x1b[M`\x22\x23" },
+  ])("reports wheel input on the alternate screen with sgr=$sgr", ({ sgr, expected }) => {
+    const { touch, data, focus, scrollLines } = touchSetup({ tracking: true, alternate: true, sgr });
+    touch("touchstart", 25, 0);
+    touch("touchmove", 45, 20);
+    touch("touchend", 45, 25);
+    expect(data.mock.calls).toEqual([[expected]]);
+    expect(scrollLines).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("uses the local wheel path on the alternate screen without mouse tracking", () => {
+    const { touch, scrollLines, data } = touchSetup({ alternate: true });
+    touch("touchstart", 25, 0);
+    touch("touchmove", 45, 20);
+    touch("touchend", 45, 200);
+    expect(scrollLines).toHaveBeenCalledWith(-1);
+    expect(data).not.toHaveBeenCalled();
+  });
+
+  it("coasts after a local flick, and stops when another gesture begins", () => {
+    const { touch, focus, scrollLines } = touchSetup();
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.set(++id, callback);
+      return id;
+    });
+    const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((handle) => {
+      frames.delete(handle);
+    });
+    cleanups.push(() => { request.mockRestore(); cancel.mockRestore(); });
+    touch("touchstart", 25, 0);
+    touch("touchmove", 65, 20);
+    touch("touchend", 65, 30);
+    expect(scrollLines.mock.calls).toEqual([[-2]]);
+    const advance = (time: number) => {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      callbacks.forEach((callback) => callback(time));
+    };
+    advance(70);
+    advance(110);
+    expect(scrollLines.mock.calls).toEqual([[-2], [-3], [-3]]);
+    touch("touchstart", 65, 120);
+    expect(frames.size).toBe(0);
+    touch("touchend", 65, 130);
+    expect(focus).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the drag when a second finger lands and allows the next single tap", () => {
+    const { touch, focus, scrollLines } = touchSetup();
+    touch("touchstart", 25, 0);
+    touch("touchstart", 25, 20, 2);
+    touch("touchend", 25, 40, 1);
+    touch("touchmove", 100, 60);
+    touch("touchend", 100, 80);
+    expect(scrollLines).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    touch("touchstart", 50, 100);
+    touch("touchend", 50, 120);
+    expect(focus).toHaveBeenCalledOnce();
   });
 });

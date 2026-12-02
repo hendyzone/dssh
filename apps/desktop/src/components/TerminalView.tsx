@@ -1,6 +1,7 @@
 import MobileTerminalKeys from "./MobileTerminalKeys";
 import { encodeTerminalButton, encodeTerminalText, type ControlMode, type MobileTerminalKey } from "../lib/mobileTerminalKeys";
 import { desktopFeatures } from "../lib/platform";
+import { ArrowDownToLine } from "lucide-react";
 import { Button } from "./ui/button";
 import {
   focusTask,
@@ -23,6 +24,7 @@ import { OSC7_HOOK } from "../lib/shellIntegration";
 import { restoreDirectoryCommand } from "../lib/workspaceRestore";
 import { trackTerminalIme } from "../lib/terminalIme";
 import { trackTerminalInputScroll } from "../lib/terminalInputScroll";
+import { attachTerminalTouch } from "../lib/terminalTouch";
 import { attachTerminalWheel } from "../lib/terminalWheel";
 import { createTerminalOutput } from "../lib/terminalOutput";
 import { getTheme } from "../themes";
@@ -112,6 +114,8 @@ export default function TerminalView({
   onOpenPage,
 }: Props) {
   const [modifiers, setModifiers] = useState<{ ctrl: ControlMode; alt: boolean }>({ ctrl: "off", alt: false });
+  const [scrolledBack, setScrolledBack] = useState(false);
+  const stopTouchMomentum = useRef<() => void>();
   const modifierRef = useRef(modifiers);
   const sendMobileKey = useRef<(key: MobileTerminalKey) => void>();
   const updateModifiers = (ctrl: ControlMode, alt: boolean) => {
@@ -593,6 +597,18 @@ export default function TerminalView({
       }
       // 滚轮/触摸板：按像素累积换算行数，tmux 等鼠标模式下按行数节流发送滚动报告。
       cleanups.push(attachTerminalWheel(t, containerRef.current, () => settingsRef.current));
+      if (mobile) {
+        setScrolledBack(false);
+        const touch = attachTerminalTouch(t, containerRef.current, () =>
+          !disposed && activeRef.current && inputEnabledRef.current);
+        stopTouchMomentum.current = touch.stop;
+        const scrollSub = t.onScroll((offset) => setScrolledBack(offset > 0));
+        cleanups.push(() => {
+          touch.dispose();
+          scrollSub.dispose();
+          stopTouchMomentum.current = undefined;
+        });
+      }
       cleanups.push(trackTerminalInputScroll(t, containerRef.current, () =>
         !disposed && activeRef.current && inputEnabledRef.current && connectionStateRef === "connected"));
       output = createTerminalOutput((data) => t.write(data));
@@ -1139,6 +1155,21 @@ export default function TerminalView({
         />
         );
       })()}
+      {mobile && scrolledBack && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mobile-terminal-bottom"
+          onClick={() => {
+            stopTouchMomentum.current?.();
+            termRef.current?.scrollToBottom();
+          }}
+        >
+          <ArrowDownToLine size={16} aria-hidden="true" />
+          回到底部
+        </Button>
+      )}
       {downloadNotice && <TerminalDownloadNotice notice={downloadNotice} onClose={() => setDownloadNotice(null)}/>}
       {clipboardError && (
         <div

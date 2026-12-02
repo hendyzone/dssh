@@ -243,12 +243,12 @@ function encodeWheelReport(
   down: boolean,
   col: number,
   row: number,
-  event: WheelEvent,
+  event: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey"> | undefined,
 ): string {
   let mods = 0;
-  if (event.shiftKey) mods |= 4;
-  if (event.metaKey) mods |= 8;
-  if (event.ctrlKey) mods |= 16;
+  if (event?.shiftKey) mods |= 4;
+  if (event?.metaKey) mods |= 8;
+  if (event?.ctrlKey) mods |= 16;
   const button = (down ? 65 : 64) + mods;
   let sgr = true;
   try {
@@ -261,6 +261,44 @@ function encodeWheelReport(
   return `\x1b[M${String.fromCharCode(button + 32)}${ch(col)}${ch(row)}`;
 }
 
+export function terminalScroll(terminal: Terminal, root: HTMLElement) {
+  const metrics = () => {
+    const r = terminal.renderer as { charWidth?: number; charHeight?: number } | undefined;
+    const lineHeight = r?.charHeight && r.charHeight > 0 ? r.charHeight : 20;
+    const charWidth = r?.charWidth && r.charWidth > 0 ? r.charWidth : 10;
+    return { lineHeight, charWidth };
+  };
+  const report = (
+    count: number,
+    point: Pick<MouseEvent, "clientX" | "clientY">,
+    { charWidth, lineHeight }: ReturnType<typeof metrics>,
+    modifiers?: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey">,
+  ) => {
+    const canvas = root.querySelector("canvas") ?? root;
+    const rect = canvas.getBoundingClientRect();
+    const col = Math.floor((point.clientX - rect.left) / charWidth) + 1;
+    const row = Math.floor((point.clientY - rect.top) / lineHeight) + 1;
+    const seq = encodeWheelReport(
+      terminal,
+      count > 0,
+      Math.min(Math.max(1, col), Math.max(1, terminal.cols)),
+      Math.min(Math.max(1, row), Math.max(1, terminal.rows)),
+      modifiers,
+    );
+    terminal.clearSelection();
+    terminal.input(seq.repeat(Math.abs(count)), true);
+  };
+
+  const isReporting = (shiftKey: boolean) => {
+    try {
+      return !shiftKey && terminal.hasMouseTracking();
+    } catch {
+      return false;
+    }
+  };
+  return { metrics, report, isReporting };
+}
+
 /**
  * Take over wheel handling for a ghostty-web terminal. `getSettings` is read on
  * every event so changes apply immediately.
@@ -271,40 +309,18 @@ export function attachTerminalWheel(
   getSettings: () => WheelSettings,
 ): () => void {
   const acc = new WheelAccumulator();
-  const metrics = () => {
-    const r = terminal.renderer as { charWidth?: number; charHeight?: number } | undefined;
-    const lineHeight = r?.charHeight && r.charHeight > 0 ? r.charHeight : 20;
-    const charWidth = r?.charWidth && r.charWidth > 0 ? r.charWidth : 10;
-    return { lineHeight, charWidth };
-  };
-  const cellAt = (event: WheelEvent, charWidth: number, lineHeight: number) => {
-    const canvas = root.querySelector("canvas") ?? root;
-    const rect = canvas.getBoundingClientRect();
-    const col = Math.floor((event.clientX - rect.left) / charWidth) + 1;
-    const row = Math.floor((event.clientY - rect.top) / lineHeight) + 1;
-    return {
-      col: Math.min(Math.max(1, col), Math.max(1, terminal.cols)),
-      row: Math.min(Math.max(1, row), Math.max(1, terminal.rows)),
-    };
-  };
-
+  const scroll = terminalScroll(terminal, root);
   const handle = (event: WheelEvent): boolean => {
     // Returning true makes ghostty-web stop the event: neither its local
     // scroll nor its InputHandler mouse report runs, so nothing is doubled.
     if (!event.deltaY) return true;
     const settings = getSettings();
-    const { lineHeight, charWidth } = metrics();
-    let tracking = false;
-    try {
-      tracking = !event.shiftKey && terminal.hasMouseTracking();
-    } catch {
-      tracking = false;
-    }
-    const route = tracking ? "report" : "local";
+    const metrics = scroll.metrics();
+    const route = scroll.isReporting(event.shiftKey) ? "report" : "local";
     const step = acc.feed(
       { deltaMode: event.deltaMode, deltaY: event.deltaY, timeStamp: event.timeStamp },
       {
-        lineHeight,
+        lineHeight: metrics.lineHeight,
         rows: terminal.rows,
         sensitivity: clampSensitivity(settings.scrollSensitivity),
         inertiaFilter: settings.touchpadInertiaFilter !== false,
@@ -322,12 +338,7 @@ export function attachTerminalWheel(
         dropped: step.dropped,
       });
     if (step.lines) terminal.scrollLines(step.lines);
-    if (step.reports) {
-      const { col, row } = cellAt(event, charWidth, lineHeight);
-      const seq = encodeWheelReport(terminal, step.reports > 0, col, row, event);
-      terminal.clearSelection();
-      terminal.input(seq.repeat(Math.abs(step.reports)), true);
-    }
+    if (step.reports) scroll.report(step.reports, event, metrics, event);
     return true;
   };
 
