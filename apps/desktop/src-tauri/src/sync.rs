@@ -95,15 +95,24 @@ struct GitHubPutBody<'a> {
     sha: Option<&'a str>,
 }
 
+fn sync_service() -> &'static str {
+    // The mock build must not read or replace credentials used for real GitHub sync.
+    #[cfg(debug_assertions)]
+    if github_api() != GITHUB_API {
+        return "dssh.sync.debug";
+    }
+    SYNC_SERVICE
+}
+
 fn keyring_value(account: &str) -> Option<String> {
-    crate::credentials::Entry::new(SYNC_SERVICE, account)
+    crate::credentials::Entry::new(sync_service(), account)
         .ok()?
         .get_password()
         .ok()
 }
 
 fn save_keyring_value(account: &str, value: &str) -> Result<(), SyncError> {
-    crate::credentials::Entry::new(SYNC_SERVICE, account)
+    crate::credentials::Entry::new(sync_service(), account)
         .and_then(|entry| entry.set_password(value))
         .map_err(|error| SyncError::Other(format!("系统 keyring 写入失败: {error}")))
 }
