@@ -351,7 +351,7 @@ export default function TmuxPanel({
       )}
       {snapshot && !snapshot.installed && (
         <p className="tmux-note">
-          当前终端所在机器未找到 tmux，请安装后刷新（Mint：sudo apt install tmux）。
+          {mobile ? "远端未安装 tmux" : "当前终端所在机器未找到 tmux，请安装后刷新（Mint：sudo apt install tmux）。"}
         </p>
       )}
       {edit && (
@@ -471,7 +471,7 @@ export default function TmuxPanel({
             ))}
             {!snapshot.sessions.length && (
               <p className="tmux-note">
-                暂无会话，创建后即使关闭附加标签，任务也会继续运行。
+                {mobile ? "暂无会话" : "暂无会话，创建后即使关闭附加标签，任务也会继续运行。"}
               </p>
             )}
           </div>
