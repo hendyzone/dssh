@@ -4,7 +4,7 @@ import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { ServerEntry } from "../types";
@@ -53,6 +53,8 @@ export default function ServerForm({
   const [keyContent, setKeyContent] = useState("");
   const importedKey = useRef<{ content: string; passphrase: string; path: string }>();
   const [sshKeys, setSshKeys] = useState<string[]>([]);
+  const keyFileInput = useRef<HTMLInputElement>(null);
+  const [readingKeyFile, setReadingKeyFile] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [recordId] = useState(() => initial?.id ?? crypto.randomUUID());
   const [attempted, setAttempted] = useState(false);
@@ -163,9 +165,26 @@ export default function ServerForm({
     }
   };
 
+  const readKeyFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || savingRef.current) return;
+    setReadingKeyFile(true);
+    setSaveError(null);
+    try {
+      if (file.size > 128 * 1024) throw new Error("私钥文件不能超过 128 KB");
+      setKeyContent(await file.text());
+      setKeyMode("paste");
+    } catch (reason) {
+      setSaveError(`无法读取私钥文件：${String(reason)}`);
+    } finally {
+      setReadingKeyFile(false);
+    }
+  };
+
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (savingRef.current || composingRef.current || loadingKey) return;
+    if (savingRef.current || composingRef.current || loadingKey || readingKeyFile) return;
     setAttempted(true);
     setSaveError(null);
     const invalidField = (
@@ -260,7 +279,7 @@ export default function ServerForm({
       >
         <header className="server-form-header">
           <h3 id="server-form-title">{editing ? "编辑服务器" : "新建服务器"}</h3>
-          <p>配置 SSH 连接与认证信息</p>
+          {desktopFeatures && <p>配置 SSH 连接与认证信息</p>}
         </header>
         <fieldset className="server-form-fields" disabled={saving}>
           <section className="server-form-section" aria-labelledby="server-connection-heading">
@@ -348,6 +367,14 @@ export default function ServerForm({
                   <option value="paste">粘贴私钥</option>
                 </NativeSelect>
               </label>
+              {!desktopFeatures && <>
+                <input ref={keyFileInput} type="file" hidden onChange={(event) => void readKeyFile(event)} />
+                <Button type="button" variant="outline" onClick={() => keyFileInput.current?.click()}
+                  disabled={loadingKey || readingKeyFile}>
+                  <FolderOpen size={16} aria-hidden="true" />
+                  {readingKeyFile ? "正在读取…" : "导入私钥文件"}
+                </Button>
+              </>}
               {keyMode === "paste" ? (
                 <label>
                   私钥内容
@@ -355,7 +382,7 @@ export default function ServerForm({
                     {...fieldProps("keyContent")}
                     aria-label="私钥内容"
                     value={keyContent}
-                    disabled={loadingKey}
+                    disabled={loadingKey || readingKeyFile}
                     onChange={(e) => setKeyContent(e.target.value)}
                     placeholder={loadingKey ? "正在读取已保存的私钥…" : "粘贴完整私钥，包括 BEGIN 和 END 行"}
                     rows={5}
@@ -486,7 +513,7 @@ export default function ServerForm({
             size="sm"
             type="submit"
             className="btn-primary"
-            disabled={saving || loadingKey}
+            disabled={saving || loadingKey || readingKeyFile}
           >
             {saving ? "保存中…" : editing ? "保存" : "保存并连接"}
           </Button>

@@ -22,6 +22,7 @@ const sessionGroup = (session: TmuxSession) => classifyTmuxSession(session.name,
 
 export default function TmuxPanel({
   sessionId,
+  mobile = false,
   onAttach,
   onClose,
   attachedId,
@@ -29,6 +30,7 @@ export default function TmuxPanel({
   onReuseTabsChange,
 }: {
   sessionId: string;
+  mobile?: boolean;
   onAttach: (session: TmuxSession, forceNew?: boolean) => void;
   reuseTabs?: boolean;
   onReuseTabsChange?: (enabled: boolean) => void;
@@ -208,10 +210,10 @@ export default function TmuxPanel({
         className={`tmux-session-card${s.id === selectedId ? " selected" : ""}${draggingId === s.id ? " dragging" : ""}${swapId === s.id ? " swap-target" : ""}`}
         data-tmux-session={s.id}
         key={s.id}
-        title={`${s.name}\n${!swappable ? "双击进入会话，拖到文件夹更改分组" : "双击进入会话，拖到同组会话交换位置，拖到文件夹更改分组"}`}
+        title={mobile ? s.name : `${s.name}\n${!swappable ? "双击进入会话，拖到文件夹更改分组" : "双击进入会话，拖到同组会话交换位置，拖到文件夹更改分组"}`}
         onDragStart={(event) => event.preventDefault()}
         onPointerDown={(event) => {
-          if (busy || event.button !== 0) return;
+          if (mobile || busy || event.button !== 0) return;
           suppressDragClick.current = false;
           drag.current = { connectionId: sessionId, session: s, x: event.clientX, y: event.clientY, active: false };
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -262,13 +264,13 @@ export default function TmuxPanel({
           setDropGroup(null);
         }}
         onDoubleClick={() => {
-          if (!busy && !suppressDragClick.current) onAttach(s);
+          if (!mobile && !busy && !suppressDragClick.current) onAttach(s);
         }}
         disabled={busy}
         onContextMenu={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (busy) return;
+          if (mobile || busy) return;
           setSelectedId(s.id);
           setEdit(null);
           setContextMenu({
@@ -279,7 +281,11 @@ export default function TmuxPanel({
           });
         }}
         onClick={() => {
-          if (suppressDragClick.current) return;
+          if (busy || suppressDragClick.current) return;
+          if (mobile) {
+            onAttach(s);
+            return;
+          }
           setContextMenu(null);
           setSelectedId(s.id);
           setEdit(null);
@@ -297,9 +303,9 @@ export default function TmuxPanel({
   return (
     <aside className="tmux-panel" aria-label="tmux 管理">
       <header
-        data-panel-drag-handle
-        tabIndex={0}
-        title="拖动标题栏到终端左侧或右侧停靠"
+        data-panel-drag-handle={mobile ? undefined : true}
+        tabIndex={mobile ? undefined : 0}
+        title={mobile ? undefined : "拖动标题栏到终端左侧或右侧停靠"}
       >
         <strong>tmux</strong>
         <span>{snapshot?.version ?? "会话管理"}</span>
@@ -345,7 +351,7 @@ export default function TmuxPanel({
       )}
       {snapshot && !snapshot.installed && (
         <p className="tmux-note">
-          当前终端所在机器未找到 tmux，请安装后刷新（Mint：sudo apt install tmux）。
+          {mobile ? "远端未安装 tmux" : "当前终端所在机器未找到 tmux，请安装后刷新（Mint：sudo apt install tmux）。"}
         </p>
       )}
       {edit && (
@@ -465,7 +471,7 @@ export default function TmuxPanel({
             ))}
             {!snapshot.sessions.length && (
               <p className="tmux-note">
-                暂无会话，创建后即使关闭附加标签，任务也会继续运行。
+                {mobile ? "暂无会话" : "暂无会话，创建后即使关闭附加标签，任务也会继续运行。"}
               </p>
             )}
           </div>

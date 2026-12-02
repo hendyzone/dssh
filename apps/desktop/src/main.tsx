@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import MobileApp from "./components/MobileApp";
 import ImagePreview from "./components/ImagePreview";
 import DetachedTabWindow from "./components/DetachedTabWindow";
 import OfficeWindow from "./components/OfficeWindow";
@@ -23,7 +24,7 @@ const previewMatch = location.hash.match(/^#\/preview\/(.+)$/);
 
 const mount=()=>createRoot(rootEl).render(
   <StrictMode>
-    {detachedMatch ? <AppErrorBoundary><DetachedTabWindow id={detachedMatch[1]}/></AppErrorBoundary> : location.hash === "#/office" ? <AppErrorBoundary><OfficeWindow /></AppErrorBoundary> : location.hash === "#/team" ? <AppErrorBoundary><TeamWindow /></AppErrorBoundary> : previewMatch ? <ImagePreview id={previewMatch[1]} /> : <AppErrorBoundary><App /></AppErrorBoundary>}
+    {!desktopFeatures ? <AppErrorBoundary><MobileApp /></AppErrorBoundary> : detachedMatch ? <AppErrorBoundary><DetachedTabWindow id={detachedMatch[1]}/></AppErrorBoundary> : location.hash === "#/office" ? <AppErrorBoundary><OfficeWindow /></AppErrorBoundary> : location.hash === "#/team" ? <AppErrorBoundary><TeamWindow /></AppErrorBoundary> : previewMatch ? <ImagePreview id={previewMatch[1]} /> : <AppErrorBoundary><App /></AppErrorBoundary>}
   </StrictMode>,
 );
 

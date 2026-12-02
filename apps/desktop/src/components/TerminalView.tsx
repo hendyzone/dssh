@@ -1,3 +1,5 @@
+import MobileTerminalKeys from "./MobileTerminalKeys";
+import { encodeTerminalButton, encodeTerminalText, type ControlMode, type MobileTerminalKey } from "../lib/mobileTerminalKeys";
 import { desktopFeatures } from "../lib/platform";
 import { Button } from "./ui/button";
 import {
@@ -77,6 +79,7 @@ function scanOsc7(
 
 interface Props {
   session: SessionInfo;
+  mobile?: boolean;
   detachedId?: string;
   active: boolean;
   /** 弹窗、重命名期间暂停终端键盘输入和自动聚焦。 */
@@ -97,6 +100,7 @@ interface Props {
 // 注意：固定使用 Canvas 渲染器（WebGL 路径暂不支持 Kitty graphics）
 export default function TerminalView({
   session,
+  mobile = false,
   detachedId,
   active,
   inputEnabled = true,
@@ -107,6 +111,13 @@ export default function TerminalView({
   taskLinks,
   onOpenPage,
 }: Props) {
+  const [modifiers, setModifiers] = useState<{ ctrl: ControlMode; alt: boolean }>({ ctrl: "off", alt: false });
+  const modifierRef = useRef(modifiers);
+  const sendMobileKey = useRef<(key: MobileTerminalKey) => void>();
+  const updateModifiers = (ctrl: ControlMode, alt: boolean) => {
+    modifierRef.current = { ctrl, alt };
+    setModifiers(modifierRef.current);
+  };
   const local = isLocalShell(session.server);
   const protocol = local ? "local" : "ssh";
   const terminalCommand = (action: string) => `${protocol}_${action}`;
@@ -392,7 +403,7 @@ export default function TerminalView({
   };
   useEffect(() => {
     if (!active || !inputEnabled) { setMenu(null); setDownload(null); }
-  }, [active, inputEnabled]);
+  }, [active, inputEnabled, mobile]);
   const activeRef = useRef(active);
   const inputEnabledRef = useRef(inputEnabled);
   activeRef.current = active;
@@ -423,7 +434,7 @@ export default function TerminalView({
     // 等显示状态与分屏布局提交后再测量，并聚焦真正的文本输入框。
     const frame = requestAnimationFrame(() => {
       fitRef.current?.fit();
-      termRef.current?.focus();
+      if (!mobile) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [active, inputEnabled]);
@@ -639,15 +650,20 @@ export default function TerminalView({
         const root = containerRef.current;
         root.removeAttribute("contenteditable");
         const textarea = root.querySelector("textarea");
+        if (mobile && textarea) {
+          textarea.autocapitalize = "off";
+          textarea.autocomplete = "off";
+          textarea.spellcheck = false;
+          textarea.setAttribute("autocorrect", "off");
+        }
         const focusHandler = (e: MouseEvent) => {
           if (e.button !== 0 || !inputEnabledRef.current) return;
           e.preventDefault();
           textarea?.focus({ preventScroll: true });
         };
-        root.addEventListener("mousedown", focusHandler);
-        cleanups.push(() =>
-          root.removeEventListener("mousedown", focusHandler),
-        );
+        const focusEvent = mobile ? "click" : "mousedown";
+        root.addEventListener(focusEvent, focusHandler);
+        cleanups.push(() => root.removeEventListener(focusEvent, focusHandler));
 
         // 粘贴/文本输入在 DOM 入口拦截。onData 还承载 DSR 等协议回复，
         // 不能按窗格焦点整体截断，否则后台 shell 可能一直等待回复。
@@ -679,7 +695,7 @@ export default function TerminalView({
             canvas.removeEventListener("dblclick", dblHandler),
           );
         }
-        t.focus();
+        if (!mobile) t.focus();
       }
 
       // 断线时只消费 R/r，其余按键全部拦截，避免写入已经失效的会话。
@@ -710,7 +726,37 @@ export default function TerminalView({
             invoke(terminalCommand("write"), { sessionId, data })).catch(() => {});
         }
       };
-      const dataSub = t.onData(writeTerminal);
+      const consumeModifiers = () => {
+        const { ctrl, alt } = modifierRef.current;
+        if (ctrl === "once" || alt) updateModifiers(ctrl === "locked" ? ctrl : "off", false);
+      };
+      if (mobile) {
+        sendMobileKey.current = (key) => {
+          if (!backendId || connectionStateRef !== "connected" || !activeRef.current || !inputEnabledRef.current) return;
+          const { ctrl, alt } = modifierRef.current;
+          t.focus();
+          if (key === "Ctrl") updateModifiers(ctrl === "off" ? "once" : "off", alt);
+          else if (key === "Alt") updateModifiers(ctrl, !alt);
+          else {
+            t.scrollToBottom();
+            writeTerminal(encodeTerminalButton(key, ctrl !== "off", alt, t.getMode(1)));
+            consumeModifiers();
+          }
+        };
+        cleanups.push(() => { sendMobileKey.current = undefined; });
+      }
+      const dataSub = t.onData((data) => {
+        const { ctrl, alt } = modifierRef.current;
+        if (mobile && (ctrl !== "off" || alt)) {
+          const modified = encodeTerminalText(data, ctrl !== "off", alt);
+          if (modified !== null) {
+            consumeModifiers();
+            writeTerminal(modified);
+            return;
+          }
+        }
+        writeTerminal(data);
+      });
       cleanups.push(() => dataSub.dispose());
       const resizeSub = t.onResize(
         ({ cols, rows }: { cols: number; rows: number }) => {
@@ -864,7 +910,7 @@ export default function TerminalView({
           if (disposed || backendId !== newBackendId) return;
           // An attached tmux pane may be running vim, a REPL or a foreground job.
           // Never inject shell initialization into it.
-          if (session.tmux || local) {
+          if (session.tmux || local || mobile) {
             recovering = false;
             retryCount = 0;
             updateState("connected");
@@ -949,15 +995,16 @@ export default function TerminalView({
     };
     // settings 有独立的热更新 effect，这里只需会话变化时重建
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
+  }, [session, mobile]);
 
   const isDisconnected = connectionState === "disconnected";
-  return (
+  const terminalView = (
     <div className="terminal-view" style={{ position: "relative" }}>
       <div
         ref={containerRef}
         style={{ width: "100%", height: "100%" }}
         onKeyDownCapture={(event) => {
+          if (mobile) return;
           if (active && inputEnabled) focusTask(session.id);
           if (
             event.key === "Enter" &&
@@ -999,6 +1046,7 @@ export default function TerminalView({
           }
         }}
         onPasteCapture={(event) => {
+          if (mobile) return;
           const files = Array.from(event.clipboardData?.files ?? []);
           if (/Mac|Linux/i.test(navigator.platform) && active && inputEnabled) {
             event.preventDefault();
@@ -1028,7 +1076,7 @@ export default function TerminalView({
           event.preventDefault();
           // Intercept before ghostty's canvas handler attempts a native image menu.
           event.stopPropagation();
-          if (!inputEnabled || !termRef.current) return;
+          if (mobile || !inputEnabled || !termRef.current) return;
           setClipboardError(null);
           const selection = termRef.current.getSelection();
           setMenu({
@@ -1118,7 +1166,7 @@ export default function TerminalView({
       )}
       {connectionState === "connecting" && (
         <div className="terminal-connection-status" role="status">
-          {local ? "正在启动本地 shell…" : `正在连接 ${session.server.username}@${session.server.host}:${session.server.port}…`}
+          {mobile ? "正在连接…" : local ? "正在启动本地 shell…" : `正在连接 ${session.server.username}@${session.server.host}:${session.server.port}…`}
         </div>
       )}
       {isDisconnected && (
@@ -1148,4 +1196,16 @@ export default function TerminalView({
       )}
     </div>
   );
+
+  return mobile ? (
+    <div className="mobile-terminal-stack">
+      {terminalView}
+      <MobileTerminalKeys
+        {...modifiers}
+        disabled={connectionState !== "connected" || !active || !inputEnabled}
+        onKey={(key) => sendMobileKey.current?.(key)}
+        onLock={() => updateModifiers("locked", modifierRef.current.alt)}
+      />
+    </div>
+  ) : terminalView;
 }
