@@ -408,7 +408,7 @@ describe("attachTerminalWheel with ghostty-web", () => {
 describe("attachTerminalTouch with ghostty-web", () => {
   function touchSetup(options: Parameters<typeof setup>[0] = {}) {
     const view = setup({ tracking: false, ...options });
-    const controller = attachTerminalTouch(view.terminal, view.host, () => true);
+    const controller = attachTerminalTouch(view.terminal, view.host, () => true, vi.fn());
     cleanups.push(() => controller.dispose());
     const focus = vi.spyOn(view.terminal, "focus").mockImplementation(() => {});
     const touch = (

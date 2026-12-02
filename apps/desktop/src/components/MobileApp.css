@@ -211,6 +211,12 @@ html[data-platform="android"] body {
   padding: 0 8px;
 }
 
+.mobile-font-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .mobile-session-header {
   flex: none;
   display: flex;
