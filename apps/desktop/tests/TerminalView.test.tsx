@@ -207,6 +207,33 @@ it("focuses terminal input when a mobile keybar button sends a key", async () =>
   expect(mocks.invoke).toHaveBeenCalledWith("ssh_write", { sessionId: "backend", data: "\t" });
 });
 
+it("releases the mobile terminal input when Android hides the IME", async () => {
+  const { container } = render(<TerminalView {...props} mobile />);
+  await settle();
+  const canvas = container.querySelector("canvas")!;
+  const textarea = screen.getByLabelText("Terminal input");
+  const start = touchPoint(20, 100);
+  const end = touchPoint(50, 40);
+  const tap = () => {
+    fireEvent.touchStart(canvas, { touches: [start] });
+    fireEvent.touchEnd(canvas, { touches: [], changedTouches: [start] });
+  };
+  tap();
+  expect(document.activeElement).toBe(textarea);
+
+  window.dispatchEvent(new CustomEvent("dssh-android-ime-hidden", { detail: 0 }));
+  expect(document.activeElement).toBe(textarea);
+  window.dispatchEvent(new CustomEvent("dssh-android-ime-hidden", { detail: Date.now() + 1 }));
+  expect(document.activeElement).not.toBe(textarea);
+
+  fireEvent.touchStart(canvas, { touches: [start] });
+  fireEvent.touchMove(canvas, { touches: [end] });
+  fireEvent.touchEnd(canvas, { touches: [], changedTouches: [end] });
+  expect(document.activeElement).not.toBe(textarea);
+  tap();
+  expect(document.activeElement).toBe(textarea);
+});
+
 it("presents a split pi refresh atomically and flushes pending output before disconnect", async () => {
   const callbacks = new Map<string, (event: { payload: any }) => void>();
   mocks.listen.mockImplementation(async (event: string, callback: (event: { payload: any }) => void) => {
