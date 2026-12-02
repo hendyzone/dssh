@@ -75,6 +75,7 @@ html[data-platform="android"] body {
 
 .mobile-update {
   display: flex;
+  align-items: flex-start;
   margin-bottom: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -88,9 +89,26 @@ html[data-platform="android"] body {
   padding: 0 12px;
 }
 
-.mobile-update button:first-child {
+.mobile-update-content {
+  display: grid;
+  gap: 6px;
   flex: 1;
-  text-align: start;
+  padding: 12px;
+}
+
+.mobile-update-content progress {
+  width: 100%;
+}
+
+.mobile-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-update-actions button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
 
 .mobile-server-group {
