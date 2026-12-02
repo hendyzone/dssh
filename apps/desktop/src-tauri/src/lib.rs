@@ -1,6 +1,6 @@
 mod commands;
 mod credentials;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 mod android_updates;
 #[cfg(target_os = "android")]
 mod local_shell {
@@ -78,7 +78,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    let builder = builder
+        .plugin(android_updates::plugin())
+        .plugin(tauri_plugin_barcode_scanner::init());
     let builder = builder
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -155,6 +157,8 @@ pub fn run() {
     install_command_handler(builder, tauri::generate_handler![
             #[cfg(target_os = "android")]
             android_updates::android_check_update,
+            #[cfg(target_os = "android")]
+            android_updates::android_update_action,
             team_service::team_service_configure,
             team_service::team_service_subscribe,
             team_service::team_service_status,
