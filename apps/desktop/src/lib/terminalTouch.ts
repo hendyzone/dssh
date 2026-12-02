@@ -14,9 +14,15 @@ interface Drag {
   lastY: number;
   lastTime: number;
   velocity: number;
+  moved: boolean;
   scrolling: boolean;
   residualPixels: number;
   reporting: boolean;
+}
+
+function movedBeyondThreshold(gesture: Drag, point: Touch) {
+  return Math.abs(point.clientX - gesture.startX) > DRAG_THRESHOLD ||
+    Math.abs(point.clientY - gesture.startY) > DRAG_THRESHOLD;
 }
 
 export function attachTerminalTouch(
@@ -46,6 +52,8 @@ export function attachTerminalTouch(
   };
 
   const start = (event: TouchEvent) => {
+    // Suppress compatibility mouse events, which also focus Ghostty's input.
+    event.preventDefault();
     stop();
     if (event.touches.length !== 1) {
       multipleTouches = true;
@@ -61,6 +69,7 @@ export function attachTerminalTouch(
       lastY: point.clientY,
       lastTime: event.timeStamp,
       velocity: 0,
+      moved: false,
       scrolling: false,
       residualPixels: 0,
       reporting: scroll.isReporting(false),
@@ -72,6 +81,7 @@ export function attachTerminalTouch(
     const point = event.touches[0];
     if (point.identifier !== drag.id) return;
     const vertical = point.clientY - drag.startY;
+    drag.moved ||= movedBeyondThreshold(drag, point);
     if (!drag.scrolling) {
       if (Math.abs(vertical) <= DRAG_THRESHOLD || Math.abs(vertical) <= Math.abs(point.clientX - drag.startX)) return;
       drag.scrolling = true;
@@ -102,18 +112,21 @@ export function attachTerminalTouch(
   };
 
   const end = (event: TouchEvent) => {
+    // Ghostty focuses unconditionally from the canvas touchend listener.
+    event.preventDefault();
+    event.stopPropagation();
     const gesture = drag;
     drag = undefined;
-    if (multipleTouches || gesture?.scrolling) {
-      // Ghostty focuses its textarea from a canvas touchend listener.
-      event.preventDefault();
-      event.stopPropagation();
-    }
     if (!event.touches.length) multipleTouches = false;
-    if (!gesture?.scrolling || gesture.reporting || !enabled() ||
-      event.timeStamp - gesture.lastTime > RELEASE_WINDOW_MS || Math.abs(gesture.velocity) < MIN_SPEED) return;
+    if (!gesture || !enabled()) return;
     const point = Array.from(event.changedTouches).find((touch) => touch.identifier === gesture.id);
-    if (point) coast(gesture, point, event.timeStamp);
+    if (!point) return;
+    if (!event.touches.length && !gesture.moved && !movedBeyondThreshold(gesture, point)) {
+      terminal.focus();
+    }
+    if (!gesture.scrolling || gesture.reporting ||
+      event.timeStamp - gesture.lastTime > RELEASE_WINDOW_MS || Math.abs(gesture.velocity) < MIN_SPEED) return;
+    coast(gesture, point, event.timeStamp);
   };
 
   const cancel = () => {
@@ -122,7 +135,7 @@ export function attachTerminalTouch(
     stop();
   };
 
-  root.addEventListener("touchstart", start, { passive: true });
+  root.addEventListener("touchstart", start, { passive: false });
   root.addEventListener("touchmove", move, { passive: false });
   root.addEventListener("touchend", end, { capture: true, passive: false });
   root.addEventListener("touchcancel", cancel);

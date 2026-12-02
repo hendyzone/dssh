@@ -677,9 +677,10 @@ export default function TerminalView({
           e.preventDefault();
           textarea?.focus({ preventScroll: true });
         };
-        const focusEvent = mobile ? "click" : "mousedown";
-        root.addEventListener(focusEvent, focusHandler);
-        cleanups.push(() => root.removeEventListener(focusEvent, focusHandler));
+        if (!mobile) {
+          root.addEventListener("mousedown", focusHandler);
+          cleanups.push(() => root.removeEventListener("mousedown", focusHandler));
+        }
 
         // 粘贴/文本输入在 DOM 入口拦截。onData 还承载 DSR 等协议回复，
         // 不能按窗格焦点整体截断，否则后台 shell 可能一直等待回复。
