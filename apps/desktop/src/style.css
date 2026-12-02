@@ -1411,3 +1411,28 @@ input[type="range"] {
 .detached-header [role=tab] { cursor:grab; padding:6px; }
 .detached-move { flex:1; opacity:.65; cursor:move; }
 .detached-window > .panes { flex:1; min-height:0; }
+
+.sync-pairing-dialog {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 20px;
+}
+
+.sync-pairing-dialog img {
+  width: min(288px, 100%);
+  height: auto;
+  justify-self: center;
+  image-rendering: pixelated;
+}
+
+.sync-pairing-dialog strong {
+  margin-inline-start: 8px;
+  font-family: monospace;
+  font-size: 1.4em;
+  letter-spacing: 0.15em;
+}
+
+.sync-pairing-dialog textarea {
+  width: 100%;
+}

@@ -6,6 +6,12 @@
 #[path = "sync_bundle.rs"]
 pub(crate) mod bundle;
 
+#[path = "sync_pairing.rs"]
+pub(crate) mod pairing;
+#[cfg(any(target_os = "android", test))]
+#[path = "sync_mobile.rs"]
+pub(crate) mod mobile;
+
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::Argon2;
@@ -23,6 +29,12 @@ const PAT_ACCOUNT: &str = "github_pat";
 const PASSWORD_ACCOUNT: &str = "sync_password";
 const SYNC_FILE: &str = "dssh-sync.json.enc";
 const GITHUB_API: &str = "https://api.github.com";
+const REMOTE_CHANGED: &str = "远端有更新，请先拉取";
+static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn error(message: &str) -> SyncError {
+    SyncError::Other(message.into())
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
@@ -67,7 +79,12 @@ struct GitHubRepository {
 #[derive(Debug, Deserialize)]
 struct GitHubContent {
     content: Option<String>,
-    sha: Option<String>,
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct GitHubPutResult {
+    content: GitHubContent,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,15 +95,24 @@ struct GitHubPutBody<'a> {
     sha: Option<&'a str>,
 }
 
+fn sync_service() -> &'static str {
+    // The mock build must not read or replace credentials used for real GitHub sync.
+    #[cfg(debug_assertions)]
+    if github_api() != GITHUB_API {
+        return "dssh.sync.debug";
+    }
+    SYNC_SERVICE
+}
+
 fn keyring_value(account: &str) -> Option<String> {
-    crate::credentials::Entry::new(SYNC_SERVICE, account)
+    crate::credentials::Entry::new(sync_service(), account)
         .ok()?
         .get_password()
         .ok()
 }
 
 fn save_keyring_value(account: &str, value: &str) -> Result<(), SyncError> {
-    crate::credentials::Entry::new(SYNC_SERVICE, account)
+    crate::credentials::Entry::new(sync_service(), account)
         .and_then(|entry| entry.set_password(value))
         .map_err(|error| SyncError::Other(format!("系统 keyring 写入失败: {error}")))
 }
@@ -115,17 +141,46 @@ fn validate_repository(repository: &str) -> Result<(&str, &str), SyncError> {
         || owner == ".."
         || name == "."
         || name == ".."
-        || owner.chars().any(char::is_whitespace)
-        || name.chars().any(char::is_whitespace)
+        || ![owner, name].into_iter().all(|part| {
+            part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+        })
     {
         return Err(SyncError::Other("仓库格式应为 owner/name".to_string()));
     }
     Ok((owner, name))
 }
 
+fn github_api() -> &'static str {
+    // This override is compiled out of release builds and only accepts a numeric
+    // loopback address, so test traffic cannot be redirected to an external host.
+    #[cfg(debug_assertions)]
+    if let Some(value) = option_env!("DSSH_DEBUG_GITHUB_API") {
+        if let Ok(url) = reqwest::Url::parse(value) {
+            if url.scheme() == "http"
+                && url.host_str() == Some("127.0.0.1")
+                && url.port().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+            {
+                return value.trim_end_matches('/');
+            }
+        }
+    }
+    GITHUB_API
+}
+
 fn github_client() -> Result<Client, SyncError> {
-    Client::builder()
-        .user_agent("dssh-sync")
+    let builder = Client::builder().user_agent("dssh-sync");
+    #[cfg(debug_assertions)]
+    let builder = if github_api() != GITHUB_API {
+        builder.no_proxy().redirect(reqwest::redirect::Policy::none())
+    } else {
+        builder
+    };
+    builder
         .build()
         .map_err(|error| SyncError::Other(format!("创建 HTTPS 客户端失败: {error}")))
 }
@@ -133,7 +188,7 @@ fn github_client() -> Result<Client, SyncError> {
 fn contents_url(repository: &str) -> Result<String, SyncError> {
     validate_repository(repository)?;
     Ok(format!(
-        "{GITHUB_API}/repos/{repository}/contents/{SYNC_FILE}"
+        "{}/repos/{repository}/contents/{SYNC_FILE}", github_api()
     ))
 }
 
@@ -160,7 +215,14 @@ async fn get_contents(
     repository: &str,
     pat: &str,
 ) -> Result<Option<GitHubContent>, SyncError> {
-    let url = contents_url(repository)?;
+    get_contents_at(client, &contents_url(repository)?, pat).await
+}
+
+async fn get_contents_at(
+    client: &Client,
+    url: &str,
+    pat: &str,
+) -> Result<Option<GitHubContent>, SyncError> {
     let response = client
         .get(url)
         .bearer_auth(pat)
@@ -181,7 +243,7 @@ async fn get_contents(
         .map_err(|error| SyncError::Other(format!("GitHub 响应格式异常: {error}")))
 }
 
-fn encrypt_bundle(payload: &bundle::Bundle, password: &str) -> Result<Vec<u8>, SyncError> {
+fn encrypt_bundle(payload: &impl Serialize, password: &str) -> Result<Vec<u8>, SyncError> {
     let mut salt = [0_u8; 16];
     OsRng.fill_bytes(&mut salt);
     let mut key = [0_u8; 32];
@@ -210,7 +272,7 @@ fn encrypt_bundle(payload: &bundle::Bundle, password: &str) -> Result<Vec<u8>, S
         .map_err(|error| SyncError::Other(format!("生成同步文件失败: {error}")))
 }
 
-fn decrypt_bundle(raw: &[u8], password: &str) -> Result<bundle::Bundle, SyncError> {
+fn decrypt_file(raw: &[u8], password: &str) -> Result<(u8, Vec<u8>), SyncError> {
     if raw.len() > 900 * 1024 {
         return Err(SyncError::Other("同步文件超过 900 KB 限制".into()));
     }
@@ -240,8 +302,12 @@ fn decrypt_bundle(raw: &[u8], password: &str) -> Result<bundle::Bundle, SyncErro
     let plain = cipher
         .decrypt(Nonce::from_slice(&nonce), data.as_ref())
         .map_err(|_| SyncError::Other("同步密码错误或文件损坏（AES-GCM 认证失败）".to_string()))?;
-    if envelope.v == 1 {
-        let records: Vec<ServerRecord> = serde_json::from_slice(&plain)
+    Ok((envelope.v, plain))
+}
+
+fn decode_bundle(version: u8, plain: &[u8]) -> Result<bundle::Bundle, SyncError> {
+    if version == 1 {
+        let records: Vec<ServerRecord> = serde_json::from_slice(plain)
             .map_err(|_| SyncError::Other("旧版备份格式无效".into()))?;
         Ok(bundle::Bundle {
             team_service: None,
@@ -259,7 +325,7 @@ fn decrypt_bundle(raw: &[u8], password: &str) -> Result<bundle::Bundle, SyncErro
             legacy: true,
         })
     } else {
-        serde_json::from_slice(&plain).map_err(|_| SyncError::Other("完整备份格式无效".into()))
+        serde_json::from_slice(plain).map_err(|_| SyncError::Other("完整备份格式无效".into()))
     }
 }
 
@@ -273,7 +339,7 @@ pub async fn sync_test(
     let (owner, name) = validate_repository(&repository)?;
     let client = github_client()?;
     let response = client
-        .get(format!("{GITHUB_API}/repos/{owner}/{name}"))
+        .get(format!("{}/repos/{owner}/{name}", github_api()))
         .bearer_auth(&pat)
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -298,6 +364,86 @@ pub async fn sync_test(
     })
 }
 
+fn decrypt_bundle(raw: &[u8], password: &str) -> Result<bundle::Bundle, SyncError> {
+    let (version, plain) = decrypt_file(raw, password)?;
+    decode_bundle(version, &plain)
+}
+
+async fn checked_upload_content(
+    client: &Client,
+    repository: &str,
+    pat: &str,
+    expected_sha: Option<&str>,
+) -> Result<Option<GitHubContent>, SyncError> {
+    let existing = get_contents(client, repository, pat).await?;
+    check_remote_sha(expected_sha, existing.as_ref().map(|content| content.sha.as_str()))?;
+    Ok(existing)
+}
+
+impl GitHubContent {
+    fn encrypted(&self) -> Result<Vec<u8>, SyncError> {
+        let encoded = self.content.as_ref().ok_or_else(|| error("GitHub 同步文件缺少内容"))?;
+        BASE64.decode(encoded.replace(['\n', '\r'], ""))
+            .map_err(|_| error("GitHub 同步文件不是有效的 Base64"))
+    }
+}
+
+fn check_remote_sha(expected: Option<&str>, actual: Option<&str>) -> Result<(), SyncError> {
+    if expected != actual {
+        return Err(error(REMOTE_CHANGED));
+    }
+    Ok(())
+}
+
+fn baseline_account(repository: &str) -> String {
+    format!("github_sha:{}", repository.to_ascii_lowercase())
+}
+
+async fn put_contents(
+    client: &Client,
+    repository: &str,
+    pat: &str,
+    expected_sha: Option<&str>,
+    encrypted: &[u8],
+) -> Result<String, SyncError> {
+    put_contents_at(client, &contents_url(repository)?, pat, expected_sha, encrypted).await
+}
+
+async fn put_contents_at(
+    client: &Client,
+    url: &str,
+    pat: &str,
+    expected_sha: Option<&str>,
+    encrypted: &[u8],
+) -> Result<String, SyncError> {
+    if encrypted.len() > 900 * 1024 {
+        return Err(error("完整备份超过 900 KB，请检查私钥文件和界面配置大小"));
+    }
+    let response = client
+        .put(url)
+        .bearer_auth(pat)
+        .header("Accept", "application/vnd.github+json")
+        .json(&GitHubPutBody {
+            message: "同步 dssh 服务器配置",
+            content: &BASE64.encode(encrypted),
+            sha: expected_sha,
+        })
+        .send()
+        .await
+        .map_err(|error| SyncError::Other(format!("连接 GitHub 失败: {error}")))?;
+    if response.status() == StatusCode::CONFLICT || response.status() == StatusCode::UNPROCESSABLE_ENTITY {
+        // PUT carries the same SHA checked before collection. GitHub rejects a stale SHA.
+        let latest = get_contents_at(client, url, pat).await?;
+        check_remote_sha(expected_sha, latest.as_ref().map(|content| content.sha.as_str()))?;
+    }
+    if !response.status().is_success() {
+        return Err(report_failure(response).await);
+    }
+    response.json::<GitHubPutResult>().await
+        .map(|result| result.content.sha)
+        .map_err(|_| error("已上传但无法读取远端版本，请先拉取"))
+}
+
 /// 上传加密的完整备份。
 #[tauri::command]
 pub async fn sync_upload(
@@ -307,41 +453,25 @@ pub async fn sync_upload(
     password: Option<String>,
     ui_state: Option<bundle::UiState>,
 ) -> Result<String, SyncError> {
+    let _guard = SYNC_LOCK.lock().await;
     let pat = resolve_secret(pat, PAT_ACCOUNT, "GitHub PAT")?;
     let password = resolve_secret(password, PASSWORD_ACCOUNT, "同步密码")?;
     let client = github_client()?;
+    let account = baseline_account(&repository);
+    let expected = keyring_value(&account);
+    checked_upload_content(&client, &repository, &pat, expected.as_deref()).await?;
     let local = bundle::collect(&app, ui_state.unwrap_or_default()).await?;
     let encrypted = encrypt_bundle(&local, &password)?;
-    if encrypted.len() > 900 * 1024 {
-        return Err(SyncError::Other(
-            "完整备份超过 900 KB，请检查私钥文件和界面配置大小".into(),
-        ));
-    }
-    let encoded = BASE64.encode(encrypted);
-    let existing = get_contents(&client, &repository, &pat).await?;
-    let sha = existing.as_ref().and_then(|content| content.sha.as_deref());
-    let response = client
-        .put(contents_url(&repository)?)
-        .bearer_auth(&pat)
-        .header("Accept", "application/vnd.github+json")
-        .json(&GitHubPutBody {
-            message: "同步 dssh 服务器配置",
-            content: &encoded,
-            sha,
-        })
-        .send()
-        .await
-        .map_err(|error| SyncError::Other(format!("连接 GitHub 失败: {error}")))?;
-    if !response.status().is_success() {
-        return Err(report_failure(response).await);
-    }
+    let sha = put_contents(&client, &repository, &pat, expected.as_deref(), &encrypted).await?;
+    save_keyring_value(&account, &sha)
+        .map_err(|_| error("已上传但无法保存远端版本，请先拉取"))?;
     Ok(format!(
         "已加密上传 {} 个连接及凭据、私钥、团队服务配置与凭据 和界面配置",
         local.entries.len()
     ))
 }
 
-/// 下载并整体替换本机服务器列表；替换前保留 servers.json.bak（last-write-wins，不合并）。
+/// 下载并整体替换本机配置，保留 servers.json.bak。
 #[tauri::command]
 pub async fn sync_download(
     app: AppHandle,
@@ -349,26 +479,42 @@ pub async fn sync_download(
     repository: String,
     password: Option<String>,
 ) -> Result<bundle::RestoreResult, SyncError> {
+    let _guard = SYNC_LOCK.lock().await;
     let pat = resolve_secret(pat, PAT_ACCOUNT, "GitHub PAT")?;
     let password = resolve_secret(password, PASSWORD_ACCOUNT, "同步密码")?;
     let client = github_client()?;
     let content = get_contents(&client, &repository, &pat)
         .await?
-        .ok_or_else(|| SyncError::Other("GitHub 中不存在 dssh-sync.json.enc".to_string()))?;
-    let encoded = content
-        .content
-        .ok_or_else(|| SyncError::Other("GitHub 同步文件缺少内容".to_string()))?;
-    let encoded = encoded.replace(['\n', '\r'], "");
-    let encrypted = BASE64
-        .decode(encoded)
-        .map_err(|_| SyncError::Other("GitHub 同步文件不是有效的 Base64".to_string()))?;
-    let payload = decrypt_bundle(&encrypted, &password)?;
-    bundle::restore(&app, payload).await
+        .ok_or_else(|| error("GitHub 中不存在 dssh-sync.json.enc"))?;
+    let payload = decrypt_bundle(&content.encrypted()?, &password)?;
+    let result = bundle::restore(&app, payload).await?;
+    save_keyring_value(&baseline_account(&repository), &content.sha)
+        .map_err(|_| error("已恢复但无法保存远端版本，请检查系统凭据库后重新拉取"))?;
+    Ok(result)
 }
+
+#[cfg(test)]
+#[path = "sync_real_github_tests.rs"]
+mod real_github_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_requires_the_baseline_sha_or_an_empty_remote() {
+        assert!(check_remote_sha(None, None).is_ok());
+        assert!(check_remote_sha(Some("same"), Some("same")).is_ok());
+        for (expected, actual) in [
+            (None, Some("existing")),
+            (Some("pulled"), Some("changed")),
+            (Some("pulled"), None),
+        ] {
+            assert_eq!(check_remote_sha(expected, actual).unwrap_err().to_string(), REMOTE_CHANGED);
+        }
+        assert_eq!(baseline_account("Owner/Repo"), baseline_account("owner/repo"));
+        assert_ne!(baseline_account("owner/repo"), baseline_account("owner/other"));
+    }
+
     #[test]
     fn full_backup_encrypts_secrets_and_round_trips() {
         let mut payload = bundle::sample_bundle();

@@ -78,7 +78,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(android_updates::plugin());
+    let builder = builder
+        .plugin(android_updates::plugin())
+        .plugin(tauri_plugin_barcode_scanner::init());
     let builder = builder
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -261,9 +263,24 @@ pub fn run() {
             servers::servers_upsert,
             servers::servers_delete,
             servers::servers_clone,
+            #[cfg(not(target_os = "android"))]
             sync::sync_test,
+            #[cfg(not(target_os = "android"))]
             sync::sync_upload,
+            #[cfg(not(target_os = "android"))]
             sync::sync_download,
+            #[cfg(not(target_os = "android"))]
+            sync::pairing::sync_pairing_ready,
+            #[cfg(not(target_os = "android"))]
+            sync::pairing::sync_pairing_code,
+            #[cfg(target_os = "android")]
+            sync::mobile::mobile_sync_configured,
+            #[cfg(target_os = "android")]
+            sync::mobile::mobile_sync_import,
+            #[cfg(target_os = "android")]
+            sync::mobile::mobile_sync_download,
+            #[cfg(target_os = "android")]
+            sync::mobile::mobile_sync_upload,
             #[cfg(not(target_os = "android"))]
             preview::open_image_preview,
             #[cfg(not(target_os = "android"))]
