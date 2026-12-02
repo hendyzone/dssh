@@ -1,0 +1,13 @@
+{
+  "app": {
+    "security": {
+      "capabilities": ["android"]
+    }
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": null
+  }
+}

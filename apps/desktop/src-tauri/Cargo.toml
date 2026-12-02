@@ -24,8 +24,6 @@ futures-util = { version = "0.3", features = ["sink"] }
 # SSH 协议层：交互 shell / SFTP / 端口转发
 russh = "0.54"
 russh-sftp = "2"
-# 系统安全凭据存储（macOS Keychain / Windows Credential Manager）
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
 anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
@@ -36,13 +34,17 @@ argon2 = "0.5"
 base64 = "0.22"
 rand = "0.8"
 tauri-plugin-notification = "2"
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 tauri-plugin-opener = "2"
-portable-pty = "0.9"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# 系统安全凭据存储（macOS Keychain / Windows Credential Manager）
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+portable-pty = "0.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # GTK consumes Escape during native HTML drag-and-drop. Observe its cancellation signal.

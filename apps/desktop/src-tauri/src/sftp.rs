@@ -867,6 +867,7 @@ pub async fn sftp_save_text(
     let _ = sftp.close().await;
     result
 }
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn sftp_open_local(path: String, application: Option<String>) -> Result<(), Error> {
     let path = std::fs::canonicalize(path)?;
@@ -911,6 +912,7 @@ pub async fn sftp_open_local(path: String, application: Option<String>) -> Resul
 
 /// Reveal a downloaded file, or open the chosen destination for a tree download.
 /// Never execute the file itself, and pass paths as arguments without a shell.
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn sftp_reveal_local(path: String) -> Result<(), Error> {
     let path = std::fs::canonicalize(path)?;

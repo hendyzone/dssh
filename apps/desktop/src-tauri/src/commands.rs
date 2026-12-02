@@ -1,12 +1,15 @@
 //! 与本地桌面环境交互的命令。
 
+#[cfg(not(target_os = "android"))]
 use std::{env, fs, path::PathBuf};
 
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub fn desktop_devtools(window: tauri::WebviewWindow) {
     window.open_devtools();
 }
 
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub fn desktop_restart(app: tauri::AppHandle) {
     app.restart();
@@ -18,6 +21,7 @@ pub fn desktop_report_error(app: tauri::AppHandle, message: String, stack: Strin
 }
 
 /// 列出用户 SSH 目录中常见的私钥文件名。
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub fn list_ssh_keys() -> Result<Vec<String>, SshKeysError> {
     let home = env::var_os("HOME")
@@ -53,12 +57,14 @@ pub fn list_ssh_keys() -> Result<Vec<String>, SshKeysError> {
     Ok(keys)
 }
 
+#[cfg(not(target_os = "android"))]
 #[derive(Debug, thiserror::Error)]
 pub enum SshKeysError {
     #[error("{0}")]
     Other(String),
 }
 
+#[cfg(not(target_os = "android"))]
 impl serde::Serialize for SshKeysError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.to_string())

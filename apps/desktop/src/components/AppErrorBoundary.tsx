@@ -1,3 +1,4 @@
+import { desktopFeatures } from "../lib/platform";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -13,8 +14,10 @@ export default class AppErrorBoundary extends Component<{children:ReactNode}, {e
       <h1>界面出现异常</h1>
       <p>可以打开开发者工具查看错误，或重启应用。重启会断开当前 SSH 连接。</p>
       <pre style={{whiteSpace:"pre-wrap",userSelect:"text"}}>{this.state.error.message}</pre>
+      {desktopFeatures && <>
       <button onClick={() => void invoke("desktop_devtools")}>打开开发者工具</button>{" "}
       <button onClick={() => void invoke("desktop_restart")}>重启应用</button>
+      </>}
     </main>;
   }
 }

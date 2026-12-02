@@ -1,3 +1,4 @@
+import { desktopFeatures } from "../lib/platform";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import { AppDialog } from "./ui/app-dialog";
 import { Input } from "./ui/input";
@@ -159,7 +160,7 @@ export default function SettingsModal({
             <TabsTrigger value="side">侧栏</TabsTrigger>
             <TabsTrigger value="sync">同步</TabsTrigger>
             <TabsTrigger value="team">团队</TabsTrigger>
-            <TabsTrigger value="update">更新</TabsTrigger>
+            {desktopFeatures && <TabsTrigger value="update">更新</TabsTrigger>}
           </TabsList>
           <div className="settings-scroll">
             <TabsContent value="side" className="settings-section">
@@ -167,11 +168,11 @@ export default function SettingsModal({
                 onChange={layout => onChange({...settings, panelLayout: layout})}/>
             </TabsContent>
             <TabsContent value="team"><CollaborationSettings sessions={collaborationSessions}/></TabsContent>
-            <TabsContent value="update" className="settings-section" hidden={section !== "update"} forceMount>
+            {desktopFeatures && <TabsContent value="update" className="settings-section" hidden={section !== "update"} forceMount>
               <UpdateSettingsSection
                 onUpdateFound={(offer, linkOnly) => onUpdateFound?.(offer, linkOnly)}
               />
-            </TabsContent>
+            </TabsContent>}
             <TabsContent
               forceMount
               value="appearance"

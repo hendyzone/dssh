@@ -2,6 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "默认能力集",
+  "platforms": ["linux", "macOS", "windows", "iOS"],
   "windows": ["main", "preview-*"],
   "permissions": ["core:default", "core:event:default", "dialog:default", "opener:default", "core:window:allow-start-dragging", "core:window:allow-minimize", "core:window:allow-toggle-maximize", "core:window:allow-close", "updater:default", "process:allow-restart"]
 }

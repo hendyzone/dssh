@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./platform";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { UpdateOffer } from "./appUpdater";
@@ -22,7 +23,7 @@ export function useAppUpdate() {
   }, [presentOffer]);
 
   useEffect(() => {
-    if (import.meta.env.MODE === "test") return;
+    if (!desktopFeatures || import.meta.env.MODE === "test") return;
     void (async () => {
       const offer = await startupUpdateCheck();
       if (offer) await showOffer(offer);

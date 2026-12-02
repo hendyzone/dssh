@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -17,6 +18,7 @@ export function useDetachedTabs() {
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(new Set<string>());
   useEffect(() => {
+    if (!desktopFeatures) return;
     let disposed=false;
     const offs: (()=>void)[]=[];
     let events=0;
