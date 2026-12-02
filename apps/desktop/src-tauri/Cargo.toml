@@ -39,6 +39,11 @@ tauri-plugin-opener = "2"
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+semver = "1"
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # 系统安全凭据存储（macOS Keychain / Windows Credential Manager）
 keyring = { version = "3", features = ["apple-native", "windows-native"] }

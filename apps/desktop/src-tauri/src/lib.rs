@@ -1,6 +1,8 @@
 mod commands;
 mod credentials;
 #[cfg(target_os = "android")]
+mod android_updates;
+#[cfg(target_os = "android")]
 mod local_shell {
     // Shared commands always receive this state. Android has only remote sessions.
     #[derive(Default)]
@@ -149,6 +151,8 @@ pub fn run() {
             }
         });
     install_command_handler(builder, tauri::generate_handler![
+            #[cfg(target_os = "android")]
+            android_updates::android_check_update,
             team_service::team_service_configure,
             team_service::team_service_subscribe,
             team_service::team_service_status,

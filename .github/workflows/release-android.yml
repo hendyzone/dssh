@@ -1,0 +1,118 @@
+name: Android signed APK
+
+on:
+  push:
+    tags: ["android-signing-*-test"]
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_BUILD_JOBS: 4
+      ANDROID_NDK_VERSION: 28.2.13676358
+      ANDROID_BUILD_TOOLS_VERSION: 36.0.0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android SDK components
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS_VERSION" "ndk;$ANDROID_NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Prepare release version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$EVENT_NAME" == push && "$REF_NAME" == v* && "$REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag must match v$version"
+            exit 1
+          fi
+          echo "ANDROID_APK=dssh_${version}_android_arm64.apk" >> "$GITHUB_ENV"
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: Build signed ARM64 APK
+        working-directory: apps/desktop
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is required"
+            exit 1
+          fi
+          export ANDROID_KEYSTORE_PATH
+          ANDROID_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/android-signing.XXXXXX")
+          trap 'rm -f -- "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+          npm run tauri -- android build --apk --target aarch64 --ci
+      - name: Verify signature and checksum
+        run: |
+          mapfile -t apks < <(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk \
+            -type f -name '*release*.apk')
+          if [[ "${#apks[@]}" != 1 ]]; then
+            echo "::error::Expected one release APK"
+            exit 1
+          fi
+          mkdir android-release
+          cp "${apks[0]}" "android-release/$ANDROID_APK"
+          cd android-release
+          certificate=$("$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" \
+            verify --print-certs "$ANDROID_APK")
+          printf '%s\n' "$certificate"
+          if ! grep -Eqi '^Signer #1 certificate SHA-256 digest: 85374c87[0-9a-f]{56}$' <<< "$certificate"; then
+            echo "::error::Unexpected Android release certificate"
+            exit 1
+          fi
+          sha256sum "$ANDROID_APK" > "$ANDROID_APK.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dssh-android-release-arm64
+          path: android-release/
+          if-no-files-found: error
+
+  upload:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dssh-android-release-arm64
+          path: android-release
+      - name: Append APK and checksum to the desktop release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release upload "$RELEASE_TAG" android-release/*.apk android-release/*.sha256 --clobber
