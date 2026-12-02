@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Pencil, Plus, Power, TerminalSquare, Trash2 } from "lucide-react";
 import { confirmAction } from "../lib/confirm";
-import { deleteServer, loadServers, loadSettings, saveSettings, upsertServer } from "../store";
+import { defaultSettings, deleteServer, loadServers, loadSettings, upsertServer } from "../store";
+import {
+  loadMobileFontSize,
+  MAX_MOBILE_FONT_SIZE,
+  MIN_MOBILE_FONT_SIZE,
+  saveMobileFontSize,
+} from "../lib/mobileTerminalFont";
 import { applyTheme, getTheme } from "../themes";
 import type { ServerEntry, SessionInfo } from "../types";
 import type { TmuxSession } from "../lib/tmux";
@@ -13,7 +19,11 @@ import { Button } from "./ui/button";
 import { useMobileUpdate } from "./MobileUpdate";
 import "./MobileApp.css";
 
-const fontSizes = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+const defaultFontSize = defaultSettings().fontSize;
+const fontSizes = Array.from(
+  { length: MAX_MOBILE_FONT_SIZE - MIN_MOBILE_FONT_SIZE + 1 },
+  (_, index) => MIN_MOBILE_FONT_SIZE + index,
+);
 
 export default function MobileApp() {
   const [servers, setServers] = useState<ServerEntry[]>([]);
@@ -21,12 +31,19 @@ export default function MobileApp() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [backend, setBackend] = useState<{ pane: string; id: string | null }>();
   const [page, setPage] = useState<"connections" | "terminal" | "tmux">("connections");
-  const [settings, setSettings] = useState(loadSettings);
+  const [settings, setSettings] = useState(() => {
+    const previous = loadSettings();
+    return { ...previous, fontSize: loadMobileFontSize(previous.fontSize, defaultFontSize) };
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const deleting = useRef(false);
   const { check: checkForUpdate, banner: updateBanner } = useMobileUpdate();
   const pullStart = useRef<{ x: number; y: number }>();
+  const changeFontSize = (fontSize: number) => {
+    saveMobileFontSize(fontSize);
+    setSettings((previous) => previous.fontSize === fontSize ? previous : { ...previous, fontSize });
+  };
 
   useEffect(() => {
     const root = document.documentElement;
@@ -186,18 +203,18 @@ export default function MobileApp() {
               </section>
             ))}
           </div>
-          <label className="mobile-font-setting">
-            终端字号
-            <select value={settings.fontSize} onChange={(event) => {
-              const next = { ...settings, fontSize: Number(event.target.value) };
-              saveSettings(next);
-              setSettings(next);
-            }}>
-              {[...new Set([...fontSizes, settings.fontSize])].sort((a, b) => a - b).map((size) =>
-                <option key={size} value={size}>{size} px</option>
-              )}
-            </select>
-          </label>
+          <div className="mobile-font-setting">
+            <label htmlFor="mobile-terminal-font-size">终端字号</label>
+            <div className="mobile-font-controls">
+              <select id="mobile-terminal-font-size" value={settings.fontSize}
+                onChange={(event) => changeFontSize(Number(event.target.value))}>
+                {fontSizes.map((size) => <option key={size} value={size}>{size} px</option>)}
+              </select>
+              <Button type="button" variant="outline" size="sm" onClick={() => changeFontSize(defaultFontSize)}>
+                恢复默认字号
+              </Button>
+            </div>
+          </div>
         </section>
       )}
       {session && (
@@ -218,6 +235,7 @@ export default function MobileApp() {
             mobile
             active={page === "terminal"}
             settings={settings}
+            onMobileFontSizeChange={changeFontSize}
             onBackendReady={onBackendReady}
           />
         </section>

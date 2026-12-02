@@ -87,6 +87,7 @@ interface Props {
   /** 弹窗、重命名期间暂停终端键盘输入和自动聚焦。 */
   inputEnabled?: boolean;
   settings: AppSettings;
+  onMobileFontSizeChange?: (size: number) => void;
   /** 后端 SSH 会话建立/销毁时回调（侧面板、监控需要 backendId） */
   onBackendReady: (paneId: string, backendId: string | null) => void;
   /** SSH 连接状态变化回调（供标签状态点等外部 UI 使用） */
@@ -107,6 +108,7 @@ export default function TerminalView({
   active,
   inputEnabled = true,
   settings,
+  onMobileFontSizeChange,
   onBackendReady,
   onStateChange,
   onCwdChange,
@@ -137,6 +139,8 @@ export default function TerminalView({
   // 滚轮处理每个事件都读最新设置，灵敏度/惯性过滤改动即时生效。
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const onMobileFontSizeChangeRef = useRef(onMobileFontSizeChange);
+  onMobileFontSizeChangeRef.current = onMobileFontSizeChange;
   const clipboardWriteRevision = useRef(0);
   const writeClipboardText = async (text: string) => {
     const revision = ++clipboardWriteRevision.current;
@@ -452,7 +456,7 @@ export default function TerminalView({
     // Ghostty merges themes; reset first so old ANSI colors cannot leak into another preset.
     t.options.theme = {};
     t.options.theme = theme;
-    t.options.fontSize = settings.fontSize;
+    if (t.options.fontSize !== settings.fontSize) t.options.fontSize = settings.fontSize;
     t.options.fontFamily = settings.fontFamily;
     fitRef.current?.fit();
   }, [settings]);
@@ -511,14 +515,15 @@ export default function TerminalView({
       await init(wasmUrl);
       if (disposed || !containerRef.current) return;
 
-      const theme = getTheme(settings.themeId).term;
+      const currentSettings = settingsRef.current;
+      const theme = getTheme(currentSettings.themeId).term;
       let t: Terminal;
       t = new Terminal({
         copyOnSelect: false,
         plainTextUrlLinks: false,
         cursorBlink: activeRef.current && inputEnabledRef.current,
-        fontSize: settings.fontSize,
-        fontFamily: settings.fontFamily,
+        fontSize: currentSettings.fontSize,
+        fontFamily: currentSettings.fontFamily,
         theme,
         suppressMouseReport: (event: MouseEvent) => {
           if (event.ctrlKey || event.metaKey) return true;
@@ -597,14 +602,30 @@ export default function TerminalView({
       }
       // 滚轮/触摸板：按像素累积换算行数，tmux 等鼠标模式下按行数节流发送滚动报告。
       cleanups.push(attachTerminalWheel(t, containerRef.current, () => settingsRef.current));
+      let touch: ReturnType<typeof attachTerminalTouch> | undefined;
+      let resizePending = false;
+      const sendSize = (cols: number, rows: number) => {
+        resizePending = false;
+        if (backendId) {
+          invoke(terminalCommand("resize"), { sessionId: backendId, cols, rows }).catch(() => {});
+        }
+      };
       if (mobile) {
         setScrolledBack(false);
-        const touch = attachTerminalTouch(t, containerRef.current, () =>
-          !disposed && activeRef.current && inputEnabledRef.current);
+        touch = attachTerminalTouch(
+          t,
+          containerRef.current,
+          () => !disposed && activeRef.current && inputEnabledRef.current,
+          (size) => {
+            fit.fit();
+            if (resizePending) sendSize(t.cols, t.rows);
+            if (size !== settingsRef.current.fontSize) onMobileFontSizeChangeRef.current?.(size);
+          },
+        );
         stopTouchMomentum.current = touch.stop;
         const scrollSub = t.onScroll((offset) => setScrolledBack(offset > 0));
         cleanups.push(() => {
-          touch.dispose();
+          touch?.dispose();
           scrollSub.dispose();
           stopTouchMomentum.current = undefined;
         });
@@ -779,10 +800,10 @@ export default function TerminalView({
         ({ cols, rows }: { cols: number; rows: number }) => {
           // Reflow changes absolute row coordinates and does not clear ghostty's link cache.
           linkGeneration++;
-          if (backendId) {
-            invoke(terminalCommand("resize"), { sessionId: backendId, cols, rows }).catch(
-              () => {},
-            );
+          if (touch?.isPinching()) {
+            resizePending = true;
+          } else {
+            sendSize(cols, rows);
           }
         },
       );

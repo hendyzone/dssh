@@ -1,4 +1,5 @@
 import type { Terminal } from "ghostty-web";
+import { clampMobileFontSize } from "./mobileTerminalFont";
 import { terminalScroll } from "./terminalWheel";
 
 const DRAG_THRESHOLD = 8;
@@ -25,14 +26,20 @@ function movedBeyondThreshold(gesture: Drag, point: Touch) {
     Math.abs(point.clientY - gesture.startY) > DRAG_THRESHOLD;
 }
 
+function touchDistance(first: Touch, second: Touch): number {
+  return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+}
+
 export function attachTerminalTouch(
   terminal: Terminal,
   root: HTMLElement,
   enabled: () => boolean,
+  onPinchEnd: (size: number) => void,
 ) {
   const scroll = terminalScroll(terminal, root);
   let drag: Drag | undefined;
   let multipleTouches = false;
+  let pinch: { ids: [number, number]; distance: number; size: number } | undefined;
   let frame = 0;
   const stop = () => {
     cancelAnimationFrame(frame);
@@ -56,8 +63,17 @@ export function attachTerminalTouch(
     event.preventDefault();
     stop();
     if (event.touches.length !== 1) {
+      if (!multipleTouches && enabled() && event.touches.length === 2) {
+        const [first, second] = Array.from(event.touches);
+        const distance = touchDistance(first, second);
+        const size = terminal.options.fontSize;
+        if (distance > 0 && size !== undefined) {
+          pinch = { ids: [first.identifier, second.identifier], distance, size };
+        }
+      }
       multipleTouches = true;
       drag = undefined;
+      event.stopPropagation();
       return;
     }
     if (!enabled() || multipleTouches) return;
@@ -77,6 +93,21 @@ export function attachTerminalTouch(
   };
 
   const move = (event: TouchEvent) => {
+    if (multipleTouches) {
+      event.preventDefault();
+      event.stopPropagation();
+      const gesture = pinch;
+      if (gesture && enabled()) {
+        const points = Array.from(event.touches);
+        const first = points.find((point) => point.identifier === gesture.ids[0]);
+        const second = points.find((point) => point.identifier === gesture.ids[1]);
+        if (first && second) {
+          const size = clampMobileFontSize(gesture.size * touchDistance(first, second) / gesture.distance);
+          if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
+        }
+      }
+      return;
+    }
     if (!drag || event.touches.length !== 1 || !enabled()) return;
     const point = event.touches[0];
     if (point.identifier !== drag.id) return;
@@ -111,12 +142,23 @@ export function attachTerminalTouch(
     frame = requestAnimationFrame(tick);
   };
 
+  const finishPinch = () => {
+    if (!pinch) return;
+    const size = terminal.options.fontSize ?? pinch.size;
+    pinch = undefined;
+    onPinchEnd(size);
+  };
+
   const end = (event: TouchEvent) => {
     // Ghostty focuses unconditionally from the canvas touchend listener.
     event.preventDefault();
     event.stopPropagation();
     const gesture = drag;
     drag = undefined;
+    if (pinch) {
+      const remaining = Array.from(event.touches);
+      if (!pinch.ids.every((id) => remaining.some((point) => point.identifier === id))) finishPinch();
+    }
     if (!event.touches.length) multipleTouches = false;
     if (!gesture || !enabled()) return;
     const point = Array.from(event.changedTouches).find((touch) => touch.identifier === gesture.id);
@@ -134,19 +176,31 @@ export function attachTerminalTouch(
     multipleTouches = false;
     stop();
   };
+  const cancelEvent = (event: TouchEvent) => {
+    if (multipleTouches) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    finishPinch();
+    const keepBlocking = multipleTouches && event.touches.length > 0;
+    cancel();
+    multipleTouches = keepBlocking;
+  };
 
-  root.addEventListener("touchstart", start, { passive: false });
+  root.addEventListener("touchstart", start, { capture: true, passive: false });
   root.addEventListener("touchmove", move, { passive: false });
   root.addEventListener("touchend", end, { capture: true, passive: false });
-  root.addEventListener("touchcancel", cancel);
+  root.addEventListener("touchcancel", cancelEvent, { capture: true, passive: false });
   return {
     stop,
+    isPinching: () => !!pinch,
     dispose() {
+      pinch = undefined;
       cancel();
-      root.removeEventListener("touchstart", start);
+      root.removeEventListener("touchstart", start, true);
       root.removeEventListener("touchmove", move);
       root.removeEventListener("touchend", end, true);
-      root.removeEventListener("touchcancel", cancel);
+      root.removeEventListener("touchcancel", cancelEvent, true);
     },
   };
 }
