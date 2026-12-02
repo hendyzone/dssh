@@ -410,8 +410,7 @@ describe("attachTerminalTouch with ghostty-web", () => {
     const view = setup({ tracking: false, ...options });
     const controller = attachTerminalTouch(view.terminal, view.host, () => true);
     cleanups.push(() => controller.dispose());
-    const focus = vi.fn();
-    view.canvas.addEventListener("touchend", focus);
+    const focus = vi.spyOn(view.terminal, "focus").mockImplementation(() => {});
     const touch = (
       type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
       y: number,
@@ -431,19 +430,19 @@ describe("attachTerminalTouch with ghostty-web", () => {
     return { ...view, controller, focus, touch };
   }
 
-  it("leaves short taps and stationary holds to the canvas, even at small line heights", () => {
+  it("focuses after a short tap or stationary hold, even at small line heights", () => {
     const { terminal, touch, focus, scrollLines } = touchSetup();
     terminal.renderer = { charWidth: 10, charHeight: 4 } as Terminal["renderer"];
-    touch("touchstart", 30, 0);
+    expect(touch("touchstart", 30, 0).defaultPrevented).toBe(true);
     expect(touch("touchmove", 38, 20).defaultPrevented).toBe(false);
-    expect(touch("touchend", 38, 40).defaultPrevented).toBe(false);
+    expect(touch("touchend", 38, 40).defaultPrevented).toBe(true);
     touch("touchstart", 30, 100);
     touch("touchend", 30, 900);
     expect(focus).toHaveBeenCalledTimes(2);
     expect(scrollLines).not.toHaveBeenCalled();
   });
 
-  it("accumulates fractional rows and suppresses canvas focus after a scroll", () => {
+  it("accumulates fractional rows without focusing after a scroll", () => {
     const { touch, focus, scrollLines, data } = touchSetup();
     touch("touchstart", 20, 0);
     expect(touch("touchmove", 35, 20).defaultPrevented).toBe(true);

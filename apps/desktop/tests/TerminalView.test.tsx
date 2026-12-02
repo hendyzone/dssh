@@ -43,15 +43,26 @@ vi.mock("ghostty-web", () => ({
       root
         .querySelector("textarea")!
         .addEventListener("paste", () => this.data?.("pasted text"));
-      // The real library focuses on open, including a deferred backup focus.
-      this.focus();
+      const focusCanvasInput = (event: Event) => {
+        event.preventDefault();
+        root.querySelector("textarea")!.focus();
+      };
+      const canvas = root.querySelector("canvas")!;
+      canvas.addEventListener("mousedown", focusCanvasInput);
+      canvas.addEventListener("touchend", focusCanvasInput);
+      // Ghostty skips startup focus on Android.
+      if (!root.closest(".mobile-terminal-stack")) this.focus();
     }
     focus() {
       this.root?.focus();
       setTimeout(() => this.root?.focus(), 0);
     }
     write = vi.fn();
+    scrollLines = vi.fn();
     scrollToBottom = vi.fn();
+    getMode = vi.fn(() => false);
+    getViewportY = vi.fn(() => 0);
+    getScrollbackLength = vi.fn(() => 0);
     getSelection = vi.fn(() => "selected terminal text");
     hasMouseTracking = vi.fn(() => false);
     pastedData = vi.fn();
@@ -68,6 +79,9 @@ vi.mock("ghostty-web", () => ({
       return { dispose() {} };
     }
     onResize() {
+      return { dispose() {} };
+    }
+    onScroll() {
       return { dispose() {} };
     }
     onRender() {
@@ -136,6 +150,62 @@ const settle = async () => {
     await new Promise((resolve) => setTimeout(resolve, 25));
   });
 };
+
+const touchPoint = (clientX: number, clientY: number) => ({ identifier: 1, clientX, clientY });
+
+it.each([
+  { name: "vertical", move: touchPoint(20, 50), end: touchPoint(20, 50) },
+  { name: "release beyond the threshold", move: touchPoint(20, 93), end: touchPoint(20, 50) },
+  { name: "diagonal", move: touchPoint(80, 65), end: touchPoint(80, 65) },
+  { name: "return to start", move: touchPoint(80, 65), end: touchPoint(20, 100) },
+])("does not focus terminal input after a mobile drag ($name)", async ({ move, end }) => {
+  const { container } = render(<TerminalView {...props} mobile />);
+  await settle();
+  const canvas = container.querySelector("canvas")!;
+  const textarea = screen.getByLabelText("Terminal input");
+  const focus = vi.spyOn(textarea, "focus");
+  fireEvent.touchStart(canvas, { touches: [touchPoint(20, 100)] });
+  fireEvent.touchMove(canvas, { touches: [move] });
+  fireEvent.touchEnd(canvas, { touches: [], changedTouches: [end] });
+  expect(focus).not.toHaveBeenCalled();
+  expect(document.activeElement).not.toBe(textarea);
+});
+
+it("focuses terminal input on a mobile tap and preserves focus while scrolling", async () => {
+  const { container } = render(<TerminalView {...props} mobile />);
+  await settle();
+  const canvas = container.querySelector("canvas")!;
+  const textarea = screen.getByLabelText("Terminal input");
+  const focus = vi.spyOn(textarea, "focus");
+  const canvasTouchEnd = vi.fn();
+  canvas.addEventListener("touchend", canvasTouchEnd);
+  const point = touchPoint(20, 50);
+  // Cancelling touchstart stops compatibility mouse events from focusing again.
+  expect(fireEvent.touchStart(canvas, { touches: [point] })).toBe(false);
+  expect(document.activeElement).not.toBe(textarea);
+  fireEvent.touchEnd(canvas, { touches: [], changedTouches: [touchPoint(24, 53)] });
+  expect(document.activeElement).toBe(textarea);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  expect(canvasTouchEnd).not.toHaveBeenCalled();
+
+  const end = touchPoint(20, 100);
+  fireEvent.touchStart(canvas, { touches: [point] });
+  fireEvent.touchMove(canvas, { touches: [end] });
+  fireEvent.touchEnd(canvas, { touches: [], changedTouches: [end] });
+  expect(mocks.instances[0].scrollLines).toHaveBeenCalledWith(-2);
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(textarea);
+});
+
+it("focuses terminal input when a mobile keybar button sends a key", async () => {
+  render(<TerminalView {...props} mobile />);
+  await settle();
+  expect(document.activeElement).not.toBe(screen.getByLabelText("Terminal input"));
+  fireEvent.click(screen.getByRole("button", { name: "Tab" }));
+  await settle();
+  expect(document.activeElement).toBe(screen.getByLabelText("Terminal input"));
+  expect(mocks.invoke).toHaveBeenCalledWith("ssh_write", { sessionId: "backend", data: "\t" });
+});
 
 it("presents a split pi refresh atomically and flushes pending output before disconnect", async () => {
   const callbacks = new Map<string, (event: { payload: any }) => void>();
