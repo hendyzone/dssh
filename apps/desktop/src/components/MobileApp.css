@@ -316,3 +316,34 @@ html[data-platform="android"] body {
 [data-platform="android"] .server-form select {
   font-size: 16px;
 }
+
+.mobile-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.mobile-sync-dialog,
+.mobile-sync-dialog form,
+.mobile-sync-dialog label {
+  display: grid;
+  gap: 10px;
+}
+
+.mobile-sync-dialog {
+  overflow: auto;
+  max-height: calc(var(--android-height, 100dvh) - 32px);
+  padding: 20px;
+}
+
+.mobile-sync-dialog .mobile-sync-actions {
+  justify-content: flex-start;
+}
+
+.mobile-sync-dialog textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}

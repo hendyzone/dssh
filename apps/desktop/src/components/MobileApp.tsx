@@ -8,6 +8,7 @@ import { applyTheme, getTheme } from "../themes";
 import type { ServerEntry, SessionInfo } from "../types";
 import type { TmuxSession } from "../lib/tmux";
 import ServerForm from "./ServerForm";
+import MobileSync from "./MobileSync";
 import TerminalView from "./TerminalView";
 import TmuxPanel from "./TmuxPanel";
 import { Button } from "./ui/button";
@@ -150,9 +151,17 @@ export default function MobileApp() {
               <TerminalSquare size={23} aria-hidden="true" />
               <h1>连接</h1>
             </div>
-            <Button type="button" className="mobile-add-server" disabled={loading} onClick={() => setForm("new")}>
-              <Plus size={18} aria-hidden="true" /> 新建
-            </Button>
+            <div className="mobile-sync-actions">
+              <MobileSync disabled={loading || deleting.current} hasConnections={servers.length > 0}
+                onDownloaded={async () => {
+                  setServers(await loadServers());
+                  setError("");
+                  setSession(null);
+                }} />
+              <Button type="button" className="mobile-add-server" disabled={loading} onClick={() => setForm("new")}>
+                <Plus size={18} aria-hidden="true" /> 新建
+              </Button>
+            </div>
           </header>
           <div
             className="mobile-connections-list"

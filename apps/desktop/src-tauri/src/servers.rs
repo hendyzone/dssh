@@ -31,6 +31,9 @@ pub struct ServerRecord {
     /// 该服务器的端口转发规则；旧版本 servers.json 缺少此字段时使用空列表。
     #[serde(default)]
     pub forwards: Vec<PersistentForwardRule>,
+    /// Original ID in the Android device's current sync bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sync_remote_id: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -420,8 +423,10 @@ pub async fn servers_upsert(
     }
 
     let mut all = read_all(&app)?;
+    record.sync_remote_id = None;
     match all.iter_mut().find(|s| s.id == record.id) {
         Some(existing) => {
+            record.sync_remote_id = existing.sync_remote_id.clone();
             // ServerForm 尚未携带 forwards，编辑服务器基础信息时保留已有规则。
             if record.forwards.is_empty() {
                 record.forwards = existing.forwards.clone();
@@ -481,6 +486,7 @@ fn clone_record(source: &ServerRecord, all: &[ServerRecord]) -> ServerRecord {
     };
     let mut record = source.clone();
     record.id = fresh();
+    record.sync_remote_id = None;
     let base = format!("{} 副本", source.name);
     record.name = base.clone();
     let mut n = 2;

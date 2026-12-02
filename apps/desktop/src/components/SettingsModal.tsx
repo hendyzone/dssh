@@ -3,10 +3,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import { AppDialog } from "./ui/app-dialog";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
 import { invoke } from "@tauri-apps/api/core";
 import { THEMES, getTheme, themeCategory } from "../themes";
 import SyncGuide from "./SyncGuide";
+import SyncPairingDialog, { type PairingCode } from "./SyncPairingDialog";
 import CollaborationSettings from "./CollaborationSettings";
 import UpdateSettingsSection from "./UpdateSettingsSection";
 import SidePanelSettings from "./SidePanelSettings";
@@ -74,6 +76,42 @@ export default function SettingsModal({
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [savedSecrets, setSavedSecrets] = useState<[boolean, boolean]>([false, false]);
+  const [pairingCode, setPairingCode] = useState<PairingCode>();
+  const closePairing = useCallback(() => setPairingCode(undefined), []);
+
+  useEffect(() => {
+    if (section !== "sync" || syncBusy) return;
+    let active = true;
+    void invoke<[boolean, boolean]>("sync_pairing_ready").then((value) => {
+      if (active && Array.isArray(value)) setSavedSecrets(value);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [section, syncBusy]);
+
+  const normalizedRepository = normalizeRepository(repository);
+  const validRepository = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalizedRepository);
+  const canPair = validRepository && (pat || savedSecrets[0]) && (syncPassword || savedSecrets[1]);
+
+  const generatePairingCode = async () => {
+    setSyncBusy(true);
+    setSyncMessage(null);
+    try {
+      const result = await invoke<{ text: string; pin: string }>("sync_pairing_code", {
+        repository: normalizedRepository,
+        pat: pat || null,
+        password: syncPassword || null,
+      });
+      setPat("");
+      setSyncPassword("");
+      const image = await QRCode.toDataURL(result.text, { errorCorrectionLevel: "M", scale: 6 });
+      setPairingCode({ ...result, image, expiresAt: Date.now() + 120_000 });
+    } catch (error) {
+      setSyncMessage(`失败：${String(error)}`);
+    } finally {
+      setSyncBusy(false);
+    }
+  };
 
   const updateRepository = (value: string) => {
     setRepository(value);
@@ -81,8 +119,7 @@ export default function SettingsModal({
   };
 
   const runSync = async (operation: SyncOperation) => {
-    const normalizedRepository = normalizeRepository(repository);
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalizedRepository)) {
+    if (!validRepository) {
       setSyncMessage(
         "失败：请填写“所有者/仓库名”，例如 octocat/dssh-config，或粘贴 GitHub 仓库链接",
       );
@@ -349,7 +386,7 @@ export default function SettingsModal({
               className="settings-section"
               hidden={section !== "sync"}
             >
-              <h3>备份与恢复连接</h3>
+              <h3>GitHub 同步</h3>
               <SyncGuide />
               <h4 className="sync-config-title">填写同步配置</h4>
               <label>
@@ -427,12 +464,18 @@ export default function SettingsModal({
                 >
                   从 GitHub 恢复完整备份
                 </Button>
+                {canPair && (
+                  <Button variant="outline" size="sm" type="button" className="btn-secondary"
+                    disabled={syncBusy} onClick={() => void generatePairingCode()}>
+                    生成手机导入码
+                  </Button>
+                )}
               </div>
               <div className="sync-action-notes">
                 <p>
                   <strong>上传备份：</strong>
                   用本机连接、凭据、私钥、团队绑定、任务查询设置、团队服务配置及凭据 和界面配置的加密备份替换仓库已有的 dssh
-                  备份，不改动仓库其他文件。
+                  备份。远端备份已有更新时，请先拉取。首次设置的新仓库可直接上传。
                 </p>
                 <p>
                   <strong>下载恢复：</strong>
@@ -488,6 +531,7 @@ export default function SettingsModal({
           </Button>
         </div>
       </div>
+      {pairingCode && <SyncPairingDialog code={pairingCode} onClose={closePairing} />}
     </AppDialog>
   );
 }

@@ -192,6 +192,10 @@ pub fn validate_ui(ui: &UiState) -> Result<(), SyncError> {
 }
 pub async fn collect(app: &AppHandle, ui_state: UiState) -> Result<Bundle, SyncError> {
     let team_service = app.state::<crate::team_service::TeamService>().backup().await.map_err(|_| error("无法读取团队服务配置或凭据，已停止备份"))?;
+    assemble(collect_entries(app)?, ui_state, team_service)
+}
+
+pub(super) fn collect_entries(app: &AppHandle) -> Result<Vec<Entry>, SyncError> {
     let records = servers::read_all(app).map_err(|e| error(&e.to_string()))?;
     let mut entries = Vec::new();
     for record in records {
@@ -224,7 +228,7 @@ pub async fn collect(app: &AppHandle, ui_state: UiState) -> Result<Bundle, SyncE
             private_key,
         });
     }
-    assemble(entries, ui_state, team_service)
+    Ok(entries)
 }
 
 // Pure assembly shared by production collection and boundary regression tests.
@@ -359,6 +363,7 @@ pub(crate) fn sample_bundle() -> Bundle {
                 has_password: true,
                 has_passphrase: true,
                 forwards: vec![],
+                sync_remote_id: None,
             },
             password: Some("synthetic-ssh-password".into()),
             passphrase: Some("synthetic-key-passphrase".into()),
@@ -577,6 +582,17 @@ mod tests {
         assert!(dir.starts_with(std::env::temp_dir()));
         fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn restore_connections(app: &AppHandle, mut bundle: Bundle) -> Result<RestoreResult, SyncError> {
+    bundle.ui_state.clear();
+    for entry in &mut bundle.entries {
+        entry.record.sync_remote_id = Some(entry.record.id.clone());
+        entry.record.forwards.clear();
+    }
+    let path = servers::servers_file(app).map_err(|e| error(&e.to_string()))?;
+    restore_at_with(&path, bundle, || Ok(()))
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ aes-gcm = "0.10"
 argon2 = "0.5"
 base64 = "0.22"
 rand = "0.8"
+zeroize = { version = "1.8", features = ["derive"] }
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 
@@ -43,6 +44,7 @@ custom-protocol = ["tauri/custom-protocol"]
 jni = "0.21"
 ndk-context = "0.1"
 semver = "1"
+tauri-plugin-barcode-scanner = "~2.5"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # 系统安全凭据存储（macOS Keychain / Windows Credential Manager）

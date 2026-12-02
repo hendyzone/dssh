@@ -4,5 +4,8 @@
   "description": "Permissions for the Android app's single window.",
   "platforms": ["android"],
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default", "opener:default", "notification:default"]
+  "permissions": ["core:default", "dialog:default", "opener:default", "notification:default",
+    "barcode-scanner:allow-scan", "barcode-scanner:allow-request-permissions",
+    "barcode-scanner:allow-open-app-settings"
+  ]
 }
