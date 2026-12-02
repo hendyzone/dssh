@@ -215,7 +215,14 @@ async fn get_contents(
     repository: &str,
     pat: &str,
 ) -> Result<Option<GitHubContent>, SyncError> {
-    let url = contents_url(repository)?;
+    get_contents_at(client, &contents_url(repository)?, pat).await
+}
+
+async fn get_contents_at(
+    client: &Client,
+    url: &str,
+    pat: &str,
+) -> Result<Option<GitHubContent>, SyncError> {
     let response = client
         .get(url)
         .bearer_auth(pat)
@@ -399,11 +406,21 @@ async fn put_contents(
     expected_sha: Option<&str>,
     encrypted: &[u8],
 ) -> Result<String, SyncError> {
+    put_contents_at(client, &contents_url(repository)?, pat, expected_sha, encrypted).await
+}
+
+async fn put_contents_at(
+    client: &Client,
+    url: &str,
+    pat: &str,
+    expected_sha: Option<&str>,
+    encrypted: &[u8],
+) -> Result<String, SyncError> {
     if encrypted.len() > 900 * 1024 {
         return Err(error("完整备份超过 900 KB，请检查私钥文件和界面配置大小"));
     }
     let response = client
-        .put(contents_url(repository)?)
+        .put(url)
         .bearer_auth(pat)
         .header("Accept", "application/vnd.github+json")
         .json(&GitHubPutBody {
@@ -416,7 +433,7 @@ async fn put_contents(
         .map_err(|error| SyncError::Other(format!("连接 GitHub 失败: {error}")))?;
     if response.status() == StatusCode::CONFLICT || response.status() == StatusCode::UNPROCESSABLE_ENTITY {
         // PUT carries the same SHA checked before collection. GitHub rejects a stale SHA.
-        let latest = get_contents(client, repository, pat).await?;
+        let latest = get_contents_at(client, url, pat).await?;
         check_remote_sha(expected_sha, latest.as_ref().map(|content| content.sha.as_str()))?;
     }
     if !response.status().is_success() {
@@ -475,6 +492,10 @@ pub async fn sync_download(
         .map_err(|_| error("已恢复但无法保存远端版本，请检查系统凭据库后重新拉取"))?;
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "sync_real_github_tests.rs"]
+mod real_github_tests;
 
 #[cfg(test)]
 mod tests {

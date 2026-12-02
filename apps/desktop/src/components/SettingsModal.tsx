@@ -83,9 +83,12 @@ export default function SettingsModal({
   useEffect(() => {
     if (section !== "sync" || syncBusy) return;
     let active = true;
-    void invoke<[boolean, boolean]>("sync_pairing_ready").then((value) => {
-      if (active && Array.isArray(value)) setSavedSecrets(value);
-    }).catch(() => {});
+    void Promise.resolve()
+      .then(() => invoke<[boolean, boolean]>("sync_pairing_ready"))
+      .then((value) => {
+        if (active && Array.isArray(value)) setSavedSecrets(value);
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, [section, syncBusy]);
 
