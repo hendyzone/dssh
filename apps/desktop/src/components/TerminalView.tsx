@@ -543,13 +543,15 @@ export default function TerminalView({
       const fit = new FitAddon();
       fitRef.current = fit;
       t.loadAddon(fit);
+      let lastMobileFocus = 0;
       // ghostty 的默认 focus 会在 open 时聚焦容器并排队再次聚焦。
       // 在 open 前替换本实例的入口，避免后台异步初始化抢焦点。
       t.focus = () => {
         if (!disposed && activeRef.current && inputEnabledRef.current) {
-          containerRef.current
-            ?.querySelector("textarea")
-            ?.focus({ preventScroll: true });
+          const textarea = containerRef.current?.querySelector("textarea");
+          if (!textarea) return;
+          if (mobile) lastMobileFocus = Date.now();
+          textarea.focus({ preventScroll: true });
         }
       };
       t.open(containerRef.current);
@@ -692,6 +694,16 @@ export default function TerminalView({
           textarea.autocomplete = "off";
           textarea.spellcheck = false;
           textarea.setAttribute("autocorrect", "off");
+          const releaseInputAfterImeDismiss = (event: Event) => {
+            const dismissedAt = (event as CustomEvent<number>).detail;
+            // Android may keep the editable focused after Back and reopen its IME
+            // during a swipe. Ignore dismissal events queued before a newer tap.
+            if (dismissedAt > lastMobileFocus && document.activeElement === textarea) {
+              textarea.blur();
+            }
+          };
+          window.addEventListener("dssh-android-ime-hidden", releaseInputAfterImeDismiss);
+          cleanups.push(() => window.removeEventListener("dssh-android-ime-hidden", releaseInputAfterImeDismiss));
         }
         const focusHandler = (e: MouseEvent) => {
           if (e.button !== 0 || !inputEnabledRef.current) return;
