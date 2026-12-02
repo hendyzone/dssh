@@ -1,4 +1,4 @@
-import java.util.Properties
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application")
@@ -6,11 +6,33 @@ plugins {
     id("rust")
 }
 
-val tauriProperties = Properties().apply {
-    val propFile = file("tauri.properties")
-    if (propFile.exists()) {
-        propFile.inputStream().use { load(it) }
+val appVersion = (JsonSlurper().parse(file("../../../tauri.conf.json")) as Map<*, *>)["version"] as String
+val versionParts = Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)""").matchEntire(appVersion)
+    ?: error("Android requires a major.minor.patch version with minor and patch below 100")
+val (major, minor, patch) = versionParts.destructured
+require((major.toIntOrNull() ?: -1) in 0..210_000) { "Android major version is out of range" }
+val appVersionCode = major.toInt() * 10000L + minor.toLong() * 100 + patch.toLong()
+require(appVersionCode in 1..2_100_000_000) { "Android versionCode is out of range" }
+
+val signingVariables = listOf(
+    "ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"
+)
+val releaseSigning = signingVariables.associateWith { providers.environmentVariable(it).orNull }
+val missingSigningVariables = signingVariables.filter { releaseSigning[it].isNullOrEmpty() }
+
+val requireReleaseSigning = tasks.register("requireReleaseSigning") {
+    doLast {
+        check(missingSigningVariables.isEmpty()) {
+            "Android release signing requires: ${missingSigningVariables.joinToString()}"
+        }
+        check(file(releaseSigning.getValue("ANDROID_KEYSTORE_PATH")!!).isFile) {
+            "Android release signing requires a keystore file at ANDROID_KEYSTORE_PATH"
+        }
     }
+}
+
+tasks.matching { it.name.startsWith("pre") && it.name.endsWith("ReleaseBuild") }.configureEach {
+    dependsOn(requireReleaseSigning)
 }
 
 android {
@@ -22,8 +44,18 @@ android {
         applicationId = "dev.dssh.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionCode = appVersionCode.toInt()
+        versionName = appVersion
+    }
+    signingConfigs {
+        if (missingSigningVariables.isEmpty()) {
+            create("release") {
+                storeFile = file(releaseSigning.getValue("ANDROID_KEYSTORE_PATH")!!)
+                storePassword = releaseSigning.getValue("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("ANDROID_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("ANDROID_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +71,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }

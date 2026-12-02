@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, Pencil, Plus, Power, TerminalSquare, Trash2 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft, ChevronRight, Pencil, Plus, Power, TerminalSquare, Trash2, X } from "lucide-react";
+import { openExternalHttpUrl } from "../lib/openExternalHttpUrl";
 import { confirmAction } from "../lib/confirm";
 import { deleteServer, loadServers, loadSettings, saveSettings, upsertServer } from "../store";
 import { applyTheme, getTheme } from "../themes";
@@ -13,6 +15,8 @@ import "./MobileApp.css";
 
 const fontSizes = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
 
+type AndroidUpdate = { version: string; url: string };
+
 export default function MobileApp() {
   const [servers, setServers] = useState<ServerEntry[]>([]);
   const [form, setForm] = useState<ServerEntry | "new" | null>(null);
@@ -23,6 +27,27 @@ export default function MobileApp() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const deleting = useRef(false);
+  const [update, setUpdate] = useState<AndroidUpdate | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string>();
+  const checkingUpdate = useRef(false);
+  const pullStart = useRef<{ x: number; y: number }>();
+
+  const checkForUpdate = useCallback(async () => {
+    if (checkingUpdate.current) return;
+    checkingUpdate.current = true;
+    try {
+      const latest = await invoke<AndroidUpdate | null>("android_check_update");
+      setUpdate(latest);
+    } catch {
+      // Update checks must not interfere with connecting while offline.
+    } finally {
+      checkingUpdate.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkForUpdate();
+  }, [checkForUpdate]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -129,7 +154,36 @@ export default function MobileApp() {
               <Plus size={18} aria-hidden="true" /> 新建
             </Button>
           </header>
-          <div className="mobile-connections-list">
+          <div
+            className="mobile-connections-list"
+            onTouchStart={(event) => {
+              const touch = event.touches[0];
+              pullStart.current = event.touches.length === 1 && event.currentTarget.scrollTop <= 0
+                ? { x: touch.clientX, y: touch.clientY }
+                : undefined;
+            }}
+            onTouchCancel={() => { pullStart.current = undefined; }}
+            onTouchEnd={(event) => {
+              const start = pullStart.current;
+              pullStart.current = undefined;
+              const touch = event.changedTouches[0];
+              if (!start || !touch || event.touches.length || event.currentTarget.scrollTop > 0) return;
+              const vertical = touch.clientY - start.y;
+              if (vertical >= 72 && vertical > Math.abs(touch.clientX - start.x)) {
+                void checkForUpdate();
+              }
+            }}
+          >
+            {update && update.version !== dismissedVersion && (
+              <div className="mobile-update" role="status">
+                <button type="button" onClick={() => void openExternalHttpUrl(update.url).catch(() => {})}>
+                  新版本 v{update.version} 可用
+                </button>
+                <button type="button" aria-label="关闭更新提示" onClick={() => setDismissedVersion(update.version)}>
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            )}
             {error && <p className="mobile-error" role="alert">{error}</p>}
             {loading && <p role="status">读取连接中…</p>}
             {!loading && !error && !servers.length && <p className="mobile-empty">暂无连接</p>}
