@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./lib/platform";
 import { invoke } from "@tauri-apps/api/core";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,5 +27,5 @@ const mount=()=>createRoot(rootEl).render(
   </StrictMode>,
 );
 
-if(detachedMatch || previewMatch || location.hash==="#/office" || location.hash==="#/team")mount();
+if(!desktopFeatures || detachedMatch || previewMatch || location.hash==="#/office" || location.hash==="#/team")mount();
 else void invoke("tab_main_mount").then(mount).catch(error=>{rootEl.textContent=`工作现场恢复失败，请重新打开窗口：${String(error)}`;});

@@ -282,6 +282,7 @@ pub async fn ssh_connect(
     let handle = connect_handle(&params).await?;
     let owner = window.label().to_string();
     let id = open_terminal(app.clone(), state.clone(), params, handle, owner.clone()).await?;
+    #[cfg(not(target_os = "android"))]
     if let Err(error) = crate::tab_windows::register(&app, &owner, &id) {
         let _ = ssh_disconnect(app, state, id).await; return Err(SshError::Other(error));
     }
@@ -482,6 +483,7 @@ pub async fn ssh_disconnect(
     state: State<'_, SshState>,
     session_id: String,
 ) -> Result<(), SshError> {
+    #[cfg(not(target_os = "android"))]
     app.state::<crate::tab_windows::TabWindows>().owners.lock().unwrap().remove(&session_id);
     if let Some(session) = state.sessions.lock().await.remove(&session_id) {
         let _ = session.write_half.close().await;

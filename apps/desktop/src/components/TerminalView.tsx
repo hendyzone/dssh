@@ -1,3 +1,4 @@
+import { desktopFeatures } from "../lib/platform";
 import { Button } from "./ui/button";
 import {
   focusTask,
@@ -662,7 +663,7 @@ export default function TerminalView({
 
         // 双击图片 → 单独窗口预览（单击仍留给文本选择）
         const canvas = root.querySelector("canvas");
-        if (canvas) {
+        if (desktopFeatures && canvas) {
           const dblHandler = (e: MouseEvent) => {
             const img = findImageAtPoint(t, canvas, e.clientX, e.clientY);
             if (img) {

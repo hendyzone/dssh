@@ -832,26 +832,26 @@ impl Actor {
 struct SystemVault;
 impl Vault for SystemVault {
     fn existing(&self, endpoint: &str) -> Result<Option<String>, String> {
-        match keyring::Entry::new("dssh-team-service", endpoint).and_then(|e| e.get_password()) {
+        match crate::credentials::Entry::new("dssh-team-service", endpoint).and_then(|e| e.get_password()) {
             Ok(token) => Ok(Some(token)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(crate::credentials::Error::NoEntry) => Ok(None),
             Err(_) => Err("Cannot read team service credential".into()),
         }
     }
     fn remove(&self, endpoint: &str) -> Result<(), String> {
-        match keyring::Entry::new("dssh-team-service", endpoint).and_then(|e| e.delete_credential())
+        match crate::credentials::Entry::new("dssh-team-service", endpoint).and_then(|e| e.delete_credential())
         {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(crate::credentials::Error::NoEntry) => Ok(()),
             Err(_) => Err("Cannot remove team service credential".into()),
         }
     }
     fn store(&self, endpoint: &str, token: &str) -> Result<(), String> {
-        keyring::Entry::new("dssh-team-service", endpoint)
+        crate::credentials::Entry::new("dssh-team-service", endpoint)
             .and_then(|e| e.set_password(token))
             .map_err(|_| "Cannot save team service credential".into())
     }
     fn load(&self, endpoint: &str) -> Result<String, String> {
-        keyring::Entry::new("dssh-team-service", endpoint)
+        crate::credentials::Entry::new("dssh-team-service", endpoint)
             .and_then(|e| e.get_password())
             .map_err(|_| "Team service credential unavailable".into())
     }

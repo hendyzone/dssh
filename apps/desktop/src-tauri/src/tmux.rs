@@ -147,7 +147,10 @@ pub(crate) async fn execute_with_input(handle: &SharedHandle, command: &str, inp
     result
 }
 pub(crate) async fn execute_session(ssh: &SshState, local: &LocalState, id: &str, command: &str, timeout: Duration) -> Result<String, String> {
+    #[cfg(not(target_os = "android"))]
     if id.starts_with("local-") { return crate::local_shell::execute(local, id, command, timeout).await; }
+    #[cfg(target_os = "android")]
+    let _ = local;
     let handle = ssh.get_handle(id).await.ok_or("终端连接已断开")?;
     execute_with_timeout(&handle, command, timeout).await
 }

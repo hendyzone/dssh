@@ -1,7 +1,8 @@
+import { desktopFeatures } from "../lib/platform";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useState } from "react";
 
-export const linuxTitleBar = /Linux/i.test(navigator.platform) && "__TAURI_INTERNALS__" in window;
+export const linuxTitleBar = desktopFeatures && /Linux/i.test(navigator.platform) && "__TAURI_INTERNALS__" in window;
 
 export default function LinuxTitleBar() {
   const [error, setError] = useState("");

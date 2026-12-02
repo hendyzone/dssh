@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./lib/platform";
 import AdventurePanel from "./components/AdventurePanel";
 import { useTeamService } from "./lib/teamService";
 import { AppDialog } from "./components/ui/app-dialog";
@@ -243,7 +244,7 @@ export default function App() {
     if (native?.tmux) {
       const target = native.tmux;
       const host = tmuxHosts.get(target.serverId);
-      const server = target.serverId === LOCAL_SHELL.id ? LOCAL_SHELL : servers.find(item => item.id === target.serverId);
+      const server = target.serverId === LOCAL_SHELL.id ? (desktopFeatures ? LOCAL_SHELL : undefined) : servers.find(item => item.id === target.serverId);
       if (!host || !server) { setTaskNavigationError("tmux 会话当前不可用，请连接对应终端后重试。"); return; }
       const remote = { id: target.sessionId, created: target.sessionCreated, name: target.sessionName };
       const originalView = findTmuxTab(tabs, server, remote, activeTabId);
@@ -386,7 +387,7 @@ export default function App() {
         setServers(loaded);
         try {
           const saved = loadWorkspace(loaded);
-          const previews=loadDetachedPreviews(loaded);
+          const previews=desktopFeatures ? loadDetachedPreviews(loaded) : [];
           setWebPages(previews.flatMap(d=>d.kind==="preview"?[{...d.page,sessionId:""}]:[]));
           for(const descriptor of previews) await invoke("tab_restore_preview",{descriptor});
           if(disposed)return;
@@ -450,7 +451,7 @@ export default function App() {
     }
   }, [workspaceReady, workspaceTabs, activeTabId, connectionGroups, paneCwds]);
   useEffect(()=>{
-    if(workspaceReady)try{saveDetachedPreviews(detached.entries);}catch(error){setWorkspaceError(String(error));}
+    if(desktopFeatures && workspaceReady)try{saveDetachedPreviews(detached.entries);}catch(error){setWorkspaceError(String(error));}
   },[workspaceReady,detached.entries]);
   const collaborationPane=tabs.find(t=>t.id===activeTabId)?.panes[tabs.find(t=>t.id===activeTabId)?.activePane??0];
   const activeCollaboration=useActiveCollaboration(collaborationProfiles,collaborationPane,backendIds[collaborationPane?.id??""],paneCwds[collaborationPane?.id??""]);
@@ -914,7 +915,7 @@ export default function App() {
     setGroupEditor(null);
   };
   const detachTab = (id: string, position?: {x:number;y:number}) => {
-    if(detached.entries.some(e=>e.descriptor.sourceId===id))return;
+    if(!desktopFeatures || detached.entries.some(e=>e.descriptor.sourceId===id))return;
     const tab=tabs.find(t=>t.id===id), page=webPages.find(p=>p.id===id);
     let descriptor:TabDescriptor;
     if(page && (page.target.kind==="url" || page.server)) {
@@ -924,7 +925,9 @@ export default function App() {
     else return;
     void detached.open(descriptor,position);
   };
-  const endDetachDrag = (id:string) => void finishTabDrag(dragCancelled.current,position=>detachTab(id,position)).catch(()=>{});
+  const endDetachDrag = (id:string) => {
+    if (desktopFeatures) void finishTabDrag(dragCancelled.current,position=>detachTab(id,position)).catch(()=>{});
+  };
   useEffect(()=>{
     if(activeTabId && hiddenTab(detached.entries,activeTabId)) setActiveTabId(displayTabs[0]?.id??null);
     const returning=detached.entries.find(e=>e.phase==="returning");
@@ -935,6 +938,7 @@ export default function App() {
     window.addEventListener("keydown",cancel,true);return()=>window.removeEventListener("keydown",cancel,true);
   },[]);
   useEffect(()=>{
+    if (!desktopFeatures) return;
     const strip=document.querySelector(".workspace-tab-header");
     if(!strip)return;
     const report=()=>{const r=strip.getBoundingClientRect();void invoke("tab_drop_zone",{zone:{x:r.x,y:r.y,width:r.width,height:r.height}}).catch(()=>{});};
@@ -1212,7 +1216,7 @@ export default function App() {
             >
               ＋ 新建服务器
             </Button>
-            <Button variant="outline" size="sm" onClick={() => connect(LOCAL_SHELL)}>打开本地终端</Button>
+            {desktopFeatures && <Button variant="outline" size="sm" onClick={() => connect(LOCAL_SHELL)}>打开本地终端</Button>}
           </div>
         ) : (
           tabs.filter(t=>!hiddenTab(detached.entries,t.id)).map((t) => {
@@ -1311,12 +1315,12 @@ export default function App() {
                       onClose={() => togglePanel(t.id, null)}/>
                   </PanelDock>}
                   {panel === "team" && t.id === activeTabId && (serviceTeamsEnabled || t.panes[t.activePane]?.tmux) && <PanelDock kind="team" side={panelLayout.team.side} onSideChange={next => movePanelToSide("team", next)}>
-                    <TeamPanel onLookupScopeChange={onLookupScopeChange} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={openOfficeWindow} teamWindowHost key={`${t.panes[t.activePane].id}:${activePaneBackend}`} sessionId={activePaneBackend ?? ""} pane={t.panes[t.activePane]} profile={collaboration}
+                    <TeamPanel onLookupScopeChange={onLookupScopeChange} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={desktopFeatures ? openOfficeWindow : undefined} teamWindowHost={desktopFeatures} key={`${t.panes[t.activePane].id}:${activePaneBackend}`} sessionId={activePaneBackend ?? ""} pane={t.panes[t.activePane]} profile={collaboration}
                       focusMember={teamFocus?.paneId === t.panes[t.activePane].id ? teamFocus : undefined} onFocused={() => setTeamFocus(undefined)} taskLookup={paneTaskContext(t.panes[t.activePane])} onOpenTaskDetail={(project, code) => toggleTaskDetail(t.id, project, code)} onClose={()=>togglePanel(t.id,null)} navigation={{server:t.panes[t.activePane].server, servers, sessions:officeSessions, onOpen:(member, server)=>openTeamMember(member, server, t.groupId)}}/>
                   </PanelDock>}
                   {panel === "collaboration" && collaboration?.enabled && t.id === activeTabId && (
                     <PanelDock kind="collaboration" side={panelLayout.collaboration.side} onSideChange={next => movePanelToSide("collaboration", next)}>
-                      <CollaborationPanel lookupPaneId={t.panes[t.activePane].id} onLookupScopeChange={onLookupScopeChange} key={`${activePaneBackend}:${collaborationKey(t.panes[t.activePane].server.id,collaboration)}`} sessionId={activePaneBackend ?? ""} profile={collaboration} taskLookup={paneTaskContext(t.panes[t.activePane])} onOpenTaskDetail={(project, code) => toggleTaskDetail(t.id, project, code)} onClose={()=>togglePanel(t.id,null)} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={openOfficeWindow} teamNavigation={{server:t.panes[t.activePane].server, servers, sessions:officeSessions, onOpen:(member, server)=>openTeamMember(member, server, t.groupId)}}/>
+                      <CollaborationPanel lookupPaneId={t.panes[t.activePane].id} onLookupScopeChange={onLookupScopeChange} key={`${activePaneBackend}:${collaborationKey(t.panes[t.activePane].server.id,collaboration)}`} sessionId={activePaneBackend ?? ""} profile={collaboration} taskLookup={paneTaskContext(t.panes[t.activePane])} onOpenTaskDetail={(project, code) => toggleTaskDetail(t.id, project, code)} onClose={()=>togglePanel(t.id,null)} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={desktopFeatures ? openOfficeWindow : undefined} teamNavigation={{server:t.panes[t.activePane].server, servers, sessions:officeSessions, onOpen:(member, server)=>openTeamMember(member, server, t.groupId)}}/>
                     </PanelDock>
                   )}
                   {panel === "changes" && (
@@ -1413,7 +1417,7 @@ export default function App() {
         if (!page) return null;
         const saved = pageBookmark(page);
         return <PositionedMenu x={pageMenu.x} y={pageMenu.y} onClose={() => setPageMenu(null)} label="文件标签操作">
-          <MenuItem disabled={page.target.kind!=="url" && !page.server} onClick={()=>{detachTab(page.id);setPageMenu(null);}}>在新窗口打开</MenuItem>
+          {desktopFeatures && <MenuItem disabled={page.target.kind!=="url" && !page.server} onClick={()=>{detachTab(page.id);setPageMenu(null);}}>在新窗口打开</MenuItem>}
           <MenuItem onClick={() => { togglePageBookmark(page); setPageMenu(null); }}>{saved ? "取消收藏" : "收藏"}</MenuItem>
           <MenuItem onClick={() => { closePage(page.id); setPageMenu(null); }}>关闭标签</MenuItem>
         </PositionedMenu>;
@@ -1425,7 +1429,7 @@ export default function App() {
           onClose={() => setContextMenu(null)}
           label="标签操作"
         >
-          <MenuItem disabled={!canDetach(tabs.find(t=>t.id===contextMenu.tabId))} onClick={()=>{detachTab(contextMenu.tabId);setContextMenu(null);}}>在新窗口打开</MenuItem>
+          {desktopFeatures && <MenuItem disabled={!canDetach(tabs.find(t=>t.id===contextMenu.tabId))} onClick={()=>{detachTab(contextMenu.tabId);setContextMenu(null);}}>在新窗口打开</MenuItem>}
           <MenuItem onClick={() => renameTab(contextMenu.tabId)}>
             重命名
           </MenuItem>
@@ -1503,9 +1507,9 @@ export default function App() {
             onMouseDown={(event) => event.stopPropagation()}
           >
             <h3 id="server-picker-title">新建标签</h3>
-            <Button variant="outline" className="server-picker-item" onClick={() => {
+            {desktopFeatures && <Button variant="outline" className="server-picker-item" onClick={() => {
               connect(LOCAL_SHELL); setServerPickerOpen(false);
-            }}><strong>本地终端</strong><span>在这台电脑上打开 shell</span></Button>
+            }}><strong>本地终端</strong><span>在这台电脑上打开 shell</span></Button>}
             <p className="server-picker-hint">
               选择一个服务器建立新会话 · 最近使用优先
             </p>

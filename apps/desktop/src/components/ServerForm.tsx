@@ -1,3 +1,4 @@
+import { desktopFeatures } from "../lib/platform";
 import { AppDialog } from "./ui/app-dialog";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
@@ -46,7 +47,7 @@ export default function ServerForm({
   const [keyPath, setKeyPath] = useState(initial?.keyPath ?? "");
   const savedPastedKey = initial?.authMethod === "publicKey" &&
     /[\\/]imported-keys[\\/]key-[^\\/]+$/.test(initial.keyPath ?? "");
-  const [keyMode, setKeyMode] = useState<"file" | "paste">(savedPastedKey ? "paste" : "file");
+  const [keyMode, setKeyMode] = useState<"file" | "paste">(savedPastedKey || (!desktopFeatures && !initial?.keyPath) ? "paste" : "file");
   const [loadingKey, setLoadingKey] = useState(Boolean(savedPastedKey));
   const restoredKey = useRef<string>();
   const [keyContent, setKeyContent] = useState("");
@@ -134,6 +135,7 @@ export default function ServerForm({
     }
 
     let cancelled = false;
+    if (!desktopFeatures) return;
     invoke<string[]>("list_ssh_keys")
       .then((keys) => {
         if (!cancelled) setSshKeys(keys);
@@ -329,7 +331,7 @@ export default function ServerForm({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={
                   initial?.hasPassword
-                    ? "已存钥匙串（留空保持不变）"
+                    ? (desktopFeatures ? "已存钥匙串（留空保持不变）" : "已保存（留空保持不变）")
                     : undefined
                 }
               />
@@ -342,7 +344,7 @@ export default function ServerForm({
                   value={keyMode}
                   onChange={(e) => setKeyMode(e.target.value as "file" | "paste")}
                 >
-                  <option value="file">本地文件</option>
+                  {(desktopFeatures || keyMode === "file") && <option value="file">本地文件</option>}
                   <option value="paste">粘贴私钥</option>
                 </NativeSelect>
               </label>
@@ -376,7 +378,7 @@ export default function ServerForm({
                     onChange={(e) => setKeyPath(e.target.value)}
                     placeholder="~/.ssh/id_ed25519"
                   />
-                  <Button
+                  {desktopFeatures && <Button
                     variant="outline"
                     size="sm"
                     type="button"
@@ -384,7 +386,7 @@ export default function ServerForm({
                     onClick={chooseKeyFile}
                   >
                     浏览…
-                  </Button>
+                  </Button>}
                 </div>
                 {fieldError("keyPath")}
                 {sshKeys.length > 0 && (
@@ -413,7 +415,7 @@ export default function ServerForm({
                   onChange={(e) => setPassphrase(e.target.value)}
                   placeholder={
                     initial?.hasPassphrase && (keyMode === "file" || keyContent === restoredKey.current)
-                      ? "已存钥匙串（留空保持不变）"
+                      ? (desktopFeatures ? "已存钥匙串（留空保持不变）" : "已保存（留空保持不变）")
                       : undefined
                   }
                 />

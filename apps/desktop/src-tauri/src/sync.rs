@@ -79,14 +79,14 @@ struct GitHubPutBody<'a> {
 }
 
 fn keyring_value(account: &str) -> Option<String> {
-    keyring::Entry::new(SYNC_SERVICE, account)
+    crate::credentials::Entry::new(SYNC_SERVICE, account)
         .ok()?
         .get_password()
         .ok()
 }
 
 fn save_keyring_value(account: &str, value: &str) -> Result<(), SyncError> {
-    keyring::Entry::new(SYNC_SERVICE, account)
+    crate::credentials::Entry::new(SYNC_SERVICE, account)
         .and_then(|entry| entry.set_password(value))
         .map_err(|error| SyncError::Other(format!("系统 keyring 写入失败: {error}")))
 }

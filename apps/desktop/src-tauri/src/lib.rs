@@ -1,4 +1,12 @@
 mod commands;
+mod credentials;
+#[cfg(target_os = "android")]
+mod local_shell {
+    // Shared commands always receive this state. Android has only remote sessions.
+    #[derive(Default)]
+    pub struct LocalState;
+}
+#[cfg(not(target_os = "android"))]
 mod local_shell;
 mod collaboration;
 mod taskboard;
@@ -8,9 +16,13 @@ mod ai;
 mod diagnostics;
 mod forward;
 mod monitor;
+#[cfg(not(target_os = "android"))]
 mod preview;
+#[cfg(not(target_os = "android"))]
 mod office;
+#[cfg(not(target_os = "android"))]
 mod team_window;
+#[cfg(not(target_os = "android"))]
 mod tab_windows;
 mod servers;
 mod sftp;
@@ -21,7 +33,9 @@ mod tmux;
 mod tmux_program_status;
 mod team_service;
 mod workspace;
+#[cfg(not(target_os = "android"))]
 mod vscode;
+#[cfg(not(target_os = "android"))]
 mod updater;
 
 use tauri::Manager;
@@ -29,10 +43,17 @@ use tauri::Manager;
 fn install_command_handler<R: tauri::Runtime, F>(builder: tauri::Builder<R>, dispatch: F) -> tauri::Builder<R>
 where F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     builder.invoke_handler(move |invoke| {
+        #[cfg(target_os = "android")]
+        if invoke.message.webview_ref().label() != "main" {
+            invoke.resolver.reject("Command is not available in this window");
+            return true;
+        }
+        #[cfg(not(target_os = "android"))]
         if !office::command_allowed(invoke.message.webview_ref().label(), invoke.message.command()) {
             invoke.resolver.reject("Command is not available in this window");
             return true;
         }
+        #[cfg(not(target_os = "android"))]
         if invoke.message.webview_ref().label().starts_with("detached-") {
             let app = invoke.message.webview_ref().app_handle();
             let permitted = match (app.try_state::<tab_windows::TabWindows>(), invoke.message.payload()) {
@@ -49,53 +70,69 @@ where F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_notification::init());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_process::init());
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let _ = diagnostics::record(app.handle(), "startup", "Tauri application started", "");
             #[cfg(windows)]
             diagnostics::watch_webview_process(app.handle());
+            #[cfg(target_os = "android")]
+            credentials::initialize(app.handle())?;
             app.manage(ssh::SshState::default());
             app.manage(local_shell::LocalState::default());
-            app.manage(preview::PreviewState::default());
-            app.manage(office::OfficeState::default());
-            app.manage(team_window::TeamState::default());
-            app.manage(tab_windows::TabWindows::default());
-            if let Some(main)=app.get_webview_window("main") {tab_windows::observe_native_drag(&main);}
+            #[cfg(not(target_os = "android"))]
+            {
+                app.manage(preview::PreviewState::default());
+                app.manage(office::OfficeState::default());
+                app.manage(team_window::TeamState::default());
+                app.manage(tab_windows::TabWindows::default());
+                if let Some(main)=app.get_webview_window("main") {tab_windows::observe_native_drag(&main);}
+            }
             app.manage(monitor::MonitorState::default());
             app.manage(forward::ForwardState::default());
             app.manage(team_service::initialize(app.handle()).map_err(std::io::Error::other)?);
-            use tauri::menu::{Menu, MenuItem, Submenu};
-            let devtools = MenuItem::with_id(app, "devtools", "开发者工具", true, Some("F12"))?;
-            let logs = MenuItem::with_id(app, "diagnostics", "诊断日志位置", true, None::<&str>)?;
-            let export = MenuItem::with_id(app, "export-diagnostics", "导出诊断日志", true, None::<&str>)?;
-            let view = Submenu::with_items(app, "视图", true, &[&devtools, &export, &logs])?;
-            // Keep native edit/application menus (especially macOS copy/paste).
-            let menu = Menu::default(app.handle())?;
-            menu.append(&view)?;
-            app.set_menu(menu)?;
-            // Desktop menu strips clash with the themed workspace on Linux too.
-            #[cfg(any(windows, target_os = "linux"))]
-            for window in app.webview_windows().values() {
-                window.hide_menu()?;
-                #[cfg(target_os = "linux")]
-                if window.label() == "main" { window.set_decorations(false)?; }
+            #[cfg(not(target_os = "android"))]
+            {
+                use tauri::menu::{Menu, MenuItem, Submenu};
+                let devtools = MenuItem::with_id(app, "devtools", "开发者工具", true, Some("F12"))?;
+                let logs = MenuItem::with_id(app, "diagnostics", "诊断日志位置", true, None::<&str>)?;
+                let export = MenuItem::with_id(app, "export-diagnostics", "导出诊断日志", true, None::<&str>)?;
+                let view = Submenu::with_items(app, "视图", true, &[&devtools, &export, &logs])?;
+                // Keep native edit/application menus (especially macOS copy/paste).
+                let menu = Menu::default(app.handle())?;
+                menu.append(&view)?;
+                app.set_menu(menu)?;
+                // Desktop menu strips clash with the themed workspace on Linux too.
+                #[cfg(any(windows, target_os = "linux"))]
+                for window in app.webview_windows().values() {
+                    window.hide_menu()?;
+                    #[cfg(target_os = "linux")]
+                    if window.label() == "main" { window.set_decorations(false)?; }
+                }
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            office::window_event(window, event);
-            team_window::window_event(window, event);
-            tab_windows::window_event(window, event);
+            #[cfg(not(target_os = "android"))]
+            {
+                office::window_event(window, event);
+                team_window::window_event(window, event);
+                tab_windows::window_event(window, event);
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                #[cfg(not(target_os = "android"))]
                 window.state::<local_shell::LocalState>().shutdown();
                 let service = window.state::<team_service::TeamService>().inner().clone();
                 tauri::async_runtime::spawn(async move { service.shutdown().await; });
             }
-        })
-        .on_menu_event(|app, event| {
+        });
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.on_menu_event(|app, event| {
             if let Some(window) = app.get_webview_window("main") {
                 match event.id().as_ref() {
                     "devtools" => window.open_devtools(),
@@ -123,31 +160,57 @@ pub fn run() {
             team_service::rest::team_service_refresh,
             team_service::ai::team_service_ai_refresh,
             team_service::ai::team_service_capabilities,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_snapshot,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_main_mount,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_restore_preview,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_open,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_connect,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_ready,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_return,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_failed,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_quit,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_drag_end,
+            #[cfg(not(target_os = "android"))]
             tab_windows::tab_drop_zone,
+            #[cfg(not(target_os = "android"))]
             office::open_office_window,
+            #[cfg(not(target_os = "android"))]
             office::office_publish_snapshot,
+            #[cfg(not(target_os = "android"))]
             office::office_request_snapshot,
+            #[cfg(not(target_os = "android"))]
             office::office_main_visibility,
+            #[cfg(not(target_os = "android"))]
             office::office_window_exists,
+            #[cfg(not(target_os = "android"))]
             team_window::open_team_window,
+            #[cfg(not(target_os = "android"))]
             team_window::team_publish_snapshot,
+            #[cfg(not(target_os = "android"))]
             team_window::team_request_snapshot,
+            #[cfg(not(target_os = "android"))]
             team_window::team_window_exists,
+            #[cfg(not(target_os = "android"))]
             team_window::team_window_action,
+            #[cfg(not(target_os = "android"))]
             local_shell::local_connect,
+            #[cfg(not(target_os = "android"))]
             local_shell::local_start,
+            #[cfg(not(target_os = "android"))]
             local_shell::local_write,
+            #[cfg(not(target_os = "android"))]
             local_shell::local_resize,
+            #[cfg(not(target_os = "android"))]
             local_shell::local_disconnect,
             collaboration::collaboration_request,
             collaboration::collaboration_worktree,
@@ -158,13 +221,18 @@ pub fn run() {
             claude::claude_status,
             ai::ai_status,
             ai::ai_setup,
+            #[cfg(not(target_os = "android"))]
             commands::desktop_devtools,
             commands::desktop_report_error,
+            #[cfg(not(target_os = "android"))]
             commands::desktop_restart,
+            #[cfg(not(target_os = "android"))]
             commands::list_ssh_keys,
+            #[cfg(not(target_os = "android"))]
             updater::updater_install_mode,
             workspace::workspace_changes,
             workspace::workspace_diff,
+            #[cfg(not(target_os = "android"))]
             vscode::vscode_open,
             ssh::ssh_connect,
             ssh::ssh_live_connections,
@@ -188,7 +256,9 @@ pub fn run() {
             sync::sync_test,
             sync::sync_upload,
             sync::sync_download,
+            #[cfg(not(target_os = "android"))]
             preview::open_image_preview,
+            #[cfg(not(target_os = "android"))]
             preview::take_pending_image,
             monitor::monitor_start,
             monitor::monitor_stop,
@@ -201,7 +271,9 @@ pub fn run() {
             sftp::sftp_read_text,
             sftp::sftp_read_image,
             sftp::sftp_save_text,
+            #[cfg(not(target_os = "android"))]
             sftp::sftp_open_local,
+            #[cfg(not(target_os = "android"))]
             sftp::sftp_reveal_local,
             sftp::sftp_download,
             sftp_tree::sftp_download_tree,

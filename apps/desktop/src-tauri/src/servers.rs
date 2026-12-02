@@ -77,7 +77,7 @@ const KEYRING_SERVICE: &str = "dev.dssh.app";
 /// 读取服务器密钥（kind: "password" | "passphrase"）。keyring 不可用/不存在时返回 None
 pub fn get_secret(server_id: &str, kind: &str) -> Option<String> {
     let account = format!("{server_id}:{kind}");
-    keyring::Entry::new(KEYRING_SERVICE, &account)
+    crate::credentials::Entry::new(KEYRING_SERVICE, &account)
         .ok()?
         .get_password()
         .ok()
@@ -85,14 +85,14 @@ pub fn get_secret(server_id: &str, kind: &str) -> Option<String> {
 
 pub(crate) fn set_secret(server_id: &str, kind: &str, value: &str) -> Result<(), ServersError> {
     let account = format!("{server_id}:{kind}");
-    keyring::Entry::new(KEYRING_SERVICE, &account)
+    crate::credentials::Entry::new(KEYRING_SERVICE, &account)
         .and_then(|e| e.set_password(value))
         .map_err(|e| ServersError::Other(format!("keyring 写入失败: {e}")))
 }
 
 pub(crate) fn delete_secret(server_id: &str, kind: &str) {
     let account = format!("{server_id}:{kind}");
-    if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) {
+    if let Ok(entry) = crate::credentials::Entry::new(KEYRING_SERVICE, &account) {
         let _ = entry.delete_credential();
     }
 }
@@ -267,11 +267,12 @@ pub async fn servers_list(app: AppHandle) -> Result<Vec<ServerRecord>, ServersEr
 }
 
 pub(crate) fn export_secret(server_id: &str, kind: &str) -> Result<Option<String>, ServersError> {
-    match keyring::Entry::new(KEYRING_SERVICE, &format!("{server_id}:{kind}"))
+    let account = format!("{server_id}:{kind}");
+    match crate::credentials::Entry::new(KEYRING_SERVICE, &account)
         .and_then(|entry| entry.get_password())
     {
         Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(crate::credentials::Error::NoEntry) => Ok(None),
         Err(_) => Err(ServersError::Other(
             "无法读取系统凭据库，已停止完整备份".into(),
         )),

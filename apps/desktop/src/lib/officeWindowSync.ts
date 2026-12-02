@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./platform";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -22,6 +23,7 @@ export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = fals
   const cycle = useRef(0);
   const cancelTimer = useRef<(() => void) | undefined>();
   useEffect(() => {
+    if (!desktopFeatures) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let off: (() => void) | undefined;
@@ -58,6 +60,7 @@ export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = fals
 export function useOfficePresence() {
   const [exists, setExists] = useState(false);
   useEffect(() => {
+    if (!desktopFeatures) return;
     let disposed = false, received = false;
     let off: (() => void) | undefined;
     void listen<boolean>("office:presence", event => {
@@ -118,6 +121,7 @@ export function useMainWindowVisibility() {
   const [documentHidden, setDocumentHidden] = useState(() => document.hidden);
   useEffect(() => { const changed = () => setDocumentHidden(document.hidden); document.addEventListener("visibilitychange", changed); return () => document.removeEventListener("visibilitychange", changed); }, []);
   useEffect(() => {
+    if (!desktopFeatures) return;
     let disposed = false, received = false;
     let off: (() => void) | undefined;
     void listen<boolean>("office:main-visibility", event => {
@@ -130,5 +134,5 @@ export function useMainWindowVisibility() {
     }).catch(error => console.error("Main window visibility unavailable", error));
     return () => { disposed = true; off?.(); };
   }, []);
-  return visible && !documentHidden;
+  return (!desktopFeatures || visible) && !documentHidden;
 }

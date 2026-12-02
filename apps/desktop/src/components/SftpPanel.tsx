@@ -1,3 +1,4 @@
+import { desktopFeatures } from "../lib/platform";
 import { AppDialog } from "./ui/app-dialog";
 import { confirmAction } from "../lib/confirm";
 import "./SftpPanel.css";
@@ -653,7 +654,7 @@ export default function SftpPanel({
       if (onOpenPage && sessionId && target) {
         setFileMenu(null);
         onOpenPage(target, sessionId);
-      } else download(entry, true);
+      } else download(entry, desktopFeatures);
     }
   };
 
@@ -906,13 +907,13 @@ export default function SftpPanel({
         >
           上传
         </Button>
-        <Button
+        {desktopFeatures && <Button
           variant="outline"
           size="sm"
           onClick={() => setOptions(!options)}
         >
           打开方式
-        </Button>
+        </Button>}
         <Button
           variant="outline"
           size="sm"
@@ -937,7 +938,7 @@ export default function SftpPanel({
         >
           tmux 工作目录
         </Button>
-        <Button
+        {desktopFeatures && <Button
           variant="ghost"
           size="sm"
           disabled={!serverId || !currentPath || openingCode}
@@ -958,7 +959,7 @@ export default function SftpPanel({
           }}
         >
           {openingCode ? "正在打开…" : "VS Code 远程打开"}
-        </Button>
+        </Button>}
       </div>
       {panePaths.length > 0 && (
         <section id="sftp-pane-picker" className="sftp-pane-picker" aria-label="tmux 工作目录">
@@ -1060,7 +1061,7 @@ export default function SftpPanel({
         <Alert role="status" className="sftp-feedback">
           <div style={{ minWidth: 0, flex: 1 }}>
             <span>{notice.message}</span>
-            {notice.localPath && <Button variant="outline" size="sm" style={{ display: "flex", marginTop: 6 }}
+            {desktopFeatures && notice.localPath && <Button variant="outline" size="sm" style={{ display: "flex", marginTop: 6 }}
               onClick={() => {
                 void invoke("sftp_reveal_local", { path: notice.localPath })
                   .catch(reason => setError(`无法打开所在目录：${String(reason)}`));
@@ -1419,9 +1420,9 @@ export default function SftpPanel({
             {!fileMenu.entry.isDir && onOpenPage && sessionId && selectedPage(fileMenu.entry.path) && (
               <MenuItem onClick={() => enter(fileMenu.entry)}>在 dssh 新标签页打开</MenuItem>
             )}
-            <MenuItem onClick={() => fileMenu.entry.isDir ? enter(fileMenu.entry) : download(fileMenu.entry, true)}>
+            {(desktopFeatures || fileMenu.entry.isDir) && <MenuItem onClick={() => fileMenu.entry.isDir ? enter(fileMenu.entry) : download(fileMenu.entry, true)}>
               {fileMenu.entry.isDir ? "进入目录" : "下载并打开"}
-            </MenuItem>
+            </MenuItem>}
             {fileMenu.entry.isDir && (
               <MenuItem onClick={() => void downloadTree([fileMenu.entry])}>
                 下载文件夹…

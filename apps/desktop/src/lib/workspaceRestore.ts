@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./platform";
 import type { ServerEntry, SessionInfo, TabInfo } from "../types";
 import type { ConnectionGroup } from "./connectionGroups";
 import { sameSshEndpoint } from "./tmuxTabs";
@@ -56,7 +57,7 @@ export function loadWorkspace(servers: ServerEntry[]): Workspace {
     let activePane = 0;
     for (const [index, pane] of tab.panes.slice(0, 2).entries()) {
       if (!object(pane) || typeof pane.id !== "string" || ids.has(pane.id)) continue;
-      const server = pane.kind === "local" ? LOCAL_SHELL : servers.find(s => s.id === pane.serverId);
+      const server = pane.kind === "local" ? (desktopFeatures ? LOCAL_SHELL : undefined) : servers.find(s => s.id === pane.serverId);
       if (!server || (!isLocalShell(server) && (!object(pane.endpoint) || typeof pane.endpoint.host !== "string" ||
           !sameSshEndpoint(server, pane.endpoint as ServerEntry)))) continue;
       // An invalid tmux identity must never silently become an ordinary shell.

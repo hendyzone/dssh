@@ -1,3 +1,4 @@
+import { desktopFeatures } from "./platform";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
@@ -10,6 +11,7 @@ export function useWindowClose(hasActiveSession: boolean, hasDetachedTabs = fals
   activeRef.current = hasActiveSession || hasDetachedTabs;
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    if (!desktopFeatures) return;
     const appWindow = getCurrentWindow();
     let disposed = false;
     let pending = false;
