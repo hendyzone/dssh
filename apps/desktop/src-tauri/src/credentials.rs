@@ -7,7 +7,7 @@ mod vault;
 #[cfg(target_os = "android")]
 mod android {
     pub(crate) use super::vault::Error;
-    use super::vault::Vault;
+    use super::vault::{Credentials, Vault};
     use jni::{
         objects::{JByteArray, JClass, JObject, JValue},
         JavaVM,
