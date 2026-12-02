@@ -37,10 +37,14 @@ mod android {
         let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.map_err(|_| Error::Storage)?;
         let mut env = vm.attach_current_thread().map_err(|_| Error::Storage)?;
         let result = env.with_local_frame(8, |env| -> jni::errors::Result<Vec<u8>> {
-            let application = unsafe { JObject::from_raw(context.context().cast()) };
+            let raw_application: jni::sys::jobject = context.context().cast();
+            // JObject is transparent over jobject. Borrow the process-wide global
+            // reference without constructing an owned local reference to it.
+            let application =
+                unsafe { &*std::ptr::from_ref(&raw_application).cast::<JObject<'static>>() };
             let loader = env
                 .call_method(
-                    &application,
+                    application,
                     "getClassLoader",
                     "()Ljava/lang/ClassLoader;",
                     &[],

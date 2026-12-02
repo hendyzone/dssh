@@ -19,7 +19,7 @@ pub(crate) struct AndroidUpdate {
 
 #[tauri::command]
 pub(crate) async fn android_check_update(app: tauri::AppHandle) -> Option<AndroidUpdate> {
-    let current = Version::parse(&app.package_info().version.to_string()).ok()?;
+    let current = &app.package_info().version;
     let release = reqwest::Client::builder()
         .user_agent(concat!("dssh/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(5))
@@ -39,7 +39,7 @@ pub(crate) async fn android_check_update(app: tauri::AppHandle) -> Option<Androi
         || release.prerelease
         || !latest.pre.is_empty()
         || !latest.build.is_empty()
-        || latest <= current
+        || &latest <= current
     {
         return None;
     }
