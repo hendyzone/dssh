@@ -263,7 +263,11 @@ fn action_command(action: &Action) -> Result<String, String> {
     }
     let sid = quote(&session.id);
     let target = action.target.as_deref().unwrap_or("");
-    let mut guard = identity_guard(session);
+    let mut guard = if action.action == "duplicate-session" {
+        format!("[ \"$(tmux display-message -p -t {sid} '#{{session_created}}' 2>/dev/null)\" = {} ] || {{ printf '原会话已不存在或已被替换，无法复制\\n' >&2; exit 1; }};", quote(&session.created.to_string()))
+    } else {
+        identity_guard(session)
+    };
     let cmd = match action.action.as_str() {
         "swap-session" => {
             if !valid_id(target, '$') || target == session.id {
@@ -294,6 +298,12 @@ fn action_command(action: &Action) -> Result<String, String> {
                 return Err("别名最多 64 个字符，不能包含控制字符".into());
             }
             format!("set-option -t {sid} @dssh_alias {}", quote(alias))
+        }
+        "duplicate-session" => {
+            let source_name = action.name.as_deref().ok_or("原会话名称缺失，无法复制")?;
+            let base = name(Some(&format!("{} 副本", source_name.trim())))?;
+            guard.push_str(&format!("dssh_tmux_path=$(tmux display-message -p -t {sid} '#{{pane_current_path}}' 2>/dev/null) || {{ printf '无法读取原会话活动窗格目录，无法复制\\n' >&2; exit 1; }}; [ -n \"$dssh_tmux_path\" ] || {{ printf '原会话活动窗格目录为空，无法复制\\n' >&2; exit 1; }}; dssh_tmux_base={base}; dssh_tmux_name=\"$dssh_tmux_base\"; dssh_tmux_index=2; while tmux has-session -t \"=$dssh_tmux_name\" 2>/dev/null; do dssh_tmux_name=\"$dssh_tmux_base $dssh_tmux_index\"; dssh_tmux_index=$((dssh_tmux_index + 1)); done; "));
+            format!("new-session -d -s \"$dssh_tmux_name\" -c \"$dssh_tmux_path\" -x 120 -y 36")
         }
         "rename-session" => format!("rename-session -t {sid} {}", name(action.name.as_deref())?),
         "enable-mouse" => format!("set-option -t {sid} mouse on"),
@@ -388,6 +398,38 @@ mod tests {
         assert!(action_command(&action).is_err());
         action.name = Some(String::new());
         assert!(action_command(&action).unwrap().ends_with("@dssh_alias ''"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn duplicate_session_uses_active_pane_directory_and_unique_quoted_names() {
+        let source_name = "work 'quoted'";
+        let source_path = "/tmp/a b/'single' and \"double\"";
+        let action = Action {
+            action: "duplicate-session".into(),
+            session: Some(Target { id: "$0".into(), created: 123 }),
+            target: None,
+            name: Some(source_name.into()),
+        };
+        let command = action_command(&action).unwrap();
+        assert!(command.contains("'#{pane_current_path}'"));
+        assert!(command.contains("-c \"$dssh_tmux_path\""));
+        assert!(action_command(&Action { name: Some("bad.name".into()), ..action }).is_err());
+        let script = format!(
+            "fake_path={}; existing_name={}; tmux() {{ if [ \"$1\" = display-message ]; then case \"$5\" in '#{{session_created}}') printf '123\\n' ;; '#{{pane_current_path}}') printf '%s\\n' \"$fake_path\" ;; esac; return 0; fi; if [ \"$1\" = has-session ]; then [ \"${{3#=}}\" = \"$existing_name\" ]; return; fi; if [ \"$1\" = new-session ]; then printf '%s\\n' \"$@\"; return 0; fi; printf 'unexpected tmux call\\n' >&2; return 64; }}; {}",
+            quote(source_path),
+            quote(&format!("{source_name} 副本")),
+            command,
+        );
+        let output = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let lines: Vec<_> = String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect();
+        assert_eq!(lines, [
+            "new-session", "-d", "-s", "work 'quoted' 副本 2", "-c",
+            source_path, "-x", "120", "-y", "36",
+        ]);
     }
     #[test]
     fn rejects_invalid_targets() {
