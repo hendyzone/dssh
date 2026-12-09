@@ -5,6 +5,7 @@ import {
   RefreshCw as UiRefreshCw,
   ChevronRight,
   Folder,
+  Copy as UiCopy,
 } from "lucide-react";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
@@ -669,6 +670,17 @@ export default function TmuxPanel({
             setContextMenu(null);
           }}>
             在新标签页中打开
+          </MenuItem>
+          <MenuItem
+            disabled={busy}
+            onClick={() => {
+              const subject = contextMenu.session;
+              setContextMenu(null);
+              void run("duplicate-session", undefined, subject.name, subject);
+            }}
+          >
+            <UiCopy size={14} />
+            复制会话
           </MenuItem>
           <MenuItem
             disabled={busy}

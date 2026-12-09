@@ -86,6 +86,25 @@ test("exposes the reuse preference and an explicit new-tab override", async () =
   expect(onAttach).toHaveBeenLastCalledWith(snapshot.sessions[0], true);
 });
 
+test("duplicates a session from its context menu without opening a tab", async () => {
+  const onAttach = vi.fn();
+  render(<TmuxPanel sessionId="ssh" onAttach={onAttach} onClose={() => {}} />);
+  fireEvent.contextMenu(await screen.findByText("work"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制会话" }));
+  await waitFor(() =>
+    expect(mocks.invoke).toHaveBeenCalledWith("tmux_action", {
+      sessionId: "ssh",
+      request: {
+        action: "duplicate-session",
+        name: "work",
+        target: null,
+        session: { id: "$0", created: 123 },
+      },
+    }),
+  );
+  expect(onAttach).not.toHaveBeenCalled();
+});
+
 test("discovers sessions and attaches by remote identity", async () => {
   const onAttach = vi.fn();
   render(<TmuxPanel sessionId="ssh" onAttach={onAttach} onClose={() => {}} />);
