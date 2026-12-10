@@ -477,3 +477,29 @@ test("worker cards inside a project sub-folder do not offer position swaps", asy
     else Reflect.deleteProperty(document, "elementFromPoint");
   }
 });
+
+test("places dcollab-desk in Leads as 'dcollab 前台' immediately after dcollab-lead", async () => {
+  mocks.invoke.mockImplementation(async (command) =>
+    command === "tmux_snapshot"
+      ? {
+          ...snapshot,
+          sessions: [
+            { ...snapshot.sessions[0], id: "$0", name: "smart-table-lead", created: 100 },
+            { ...snapshot.sessions[0], id: "$1", name: "dcollab-lead", created: 101 },
+            { ...snapshot.sessions[0], id: "$2", name: "dnotes-lead", created: 102 },
+            { ...snapshot.sessions[0], id: "$3", name: "dcollab-desk", created: 103 },
+          ],
+        }
+      : undefined,
+  );
+  render(<TmuxPanel sessionId="ssh" onAttach={() => {}} onClose={() => {}} />);
+  await screen.findByRole("button", { name: "Leads 4" });
+  const leadFolder = document.querySelector('[data-tmux-group="Leads"]')!;
+  expect([...leadFolder.querySelectorAll(".tmux-session-card strong")].map((el) => el.textContent)).toEqual([
+    "smart-table",
+    "dcollab",
+    "dcollab 前台",
+    "dnotes",
+  ]);
+  expect(screen.getByText("dcollab 前台").closest("button")!.getAttribute("title")).toContain("dcollab-desk");
+});

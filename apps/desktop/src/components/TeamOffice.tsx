@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Button } from "./ui/button";
 import OfficeMail, {officeStationAnchor} from "./OfficeMail";
 import TeamMemberAvatar from "./TeamMemberAvatar";
-import { officeStatusCounts, type OfficeMember, type OfficeService, type OfficeSnapshot } from "../lib/teamOffice";
+import { DESK_OFFLINE_LABEL, DESK_ONLINE_LABEL } from "../lib/agentSessions";
+import { officeRoleRank, officeStatusCounts, type OfficeMember, type OfficeService, type OfficeSnapshot } from "../lib/teamOffice";
 import "./TeamOffice.css";
 
 const FOLLOW_KEY = "dssh.office.follow.v1";
@@ -56,7 +57,7 @@ function priority(member: OfficeMember) {
 }
 function sortedMembers(members: OfficeMember[]) {
   // 常驻工位要稳定：优先级相同的成员按稳定的调色板键排序，成员数组顺序变化不换位。
-  return [...members].sort((a, b) => Number(b.isLead) - Number(a.isLead) || priority(a) - priority(b) || a.paletteKey.localeCompare(b.paletteKey));
+  return [...members].sort((a, b) => officeRoleRank(a) - officeRoleRank(b) || priority(a) - priority(b) || a.paletteKey.localeCompare(b.paletteKey));
 }
 function readCollapsed(projects: string[]): Set<string> {
   try {
@@ -163,7 +164,7 @@ function DetailCard({member, now, id}: {member: OfficeMember; now: number; id: s
   const updated = member.ai?.updatedAt ?? member.updatedAt;
   if (updated && Number.isFinite(Date.parse(updated))) rows.push(["最后更新", new Date(updated).toLocaleString()]);
   return <div className="office-detail" id={id} role="tooltip">
-    <strong>{member.name}{member.isLead ? "（Lead）" : ""}</strong>
+    <strong>{member.name}{member.isLead ? "（Lead）" : member.isDesk ? "（前台）" : ""}</strong>
     {rows.map(([label, value]) => <p key={label}><span>{label}：</span>{value}</p>)}
     {member.ai && <div className="office-detail-ai">
       <p><span>AI 摘要：</span>{member.ai.summary}</p>
@@ -389,14 +390,15 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
                     <div className="office-desk-label">
                         <div className="office-station-name">
                           {member.isLead && <span className="office-lead-label">Lead</span>}
+                          {member.isDesk && <span className="office-lead-label">前台</span>}
                           {member.tool && <span className="office-tool" title={`工具 ${member.tool}`}>{TOOL_LABELS[member.tool] ?? member.tool}</span>}
                           <strong title={member.name}>{member.name}</strong>
                         </div>
                         <div className="office-status-line">{member.activity
                           ? <span className={`office-member-status office-activity is-${member.activity.tone}${member.activity.attention?" is-attention":""}`} title={member.activity.title ?? member.activity.label}>{member.activity.label}{member.activity.duration && <small> · {member.activity.duration}</small>}</span>
-                          : <span className="office-member-status" title={member.status.label}>{shortStatus[member.status.state] ?? STATE_LABELS[member.status.state] ?? member.status.label}</span>}</div>
+                          : <span className="office-member-status" title={member.status.label}>{member.isDesk ? (member.status.state === "unknown" ? DESK_OFFLINE_LABEL : DESK_ONLINE_LABEL) : (shortStatus[member.status.state] ?? STATE_LABELS[member.status.state] ?? member.status.label)}</span>}</div>
                     {reclaim && <div className="office-station-flags"><span className="office-reclaim-badge" title={`${member.forTask ?? ""} · 已完成`}>待回收</span></div>}
-                    {!quiet && <p className="office-member-task office-station-paper" title={`${member.taskSource==="manual"?"成员手写 · ":""}${member.taskFull || member.taskText}`} data-source={member.taskSource}>{member.taskSource==="manual" && <span className="office-sr-only">成员手写 · </span>}{member.doing && member.doing.more > 0 && <b className="office-doing-more" title="同一个箱有多张进行中的卡，分配可能有问题">⚠+{member.doing.more} </b>}{member.taskText}</p>}
+                    {!quiet && !member.isDesk && <p className="office-member-task office-station-paper" title={`${member.taskSource==="manual"?"成员手写 · ":""}${member.taskFull || member.taskText}`} data-source={member.taskSource}>{member.taskSource==="manual" && <span className="office-sr-only">成员手写 · </span>}{member.doing && member.doing.more > 0 && <b className="office-doing-more" title="同一个箱有多张进行中的卡，分配可能有问题">⚠+{member.doing.more} </b>}{member.taskText}</p>}
                     {temporary && member.forTask && <p className="office-temp-task"><code>{member.forTask}</code></p>}
                     </div>
                     <DetailCard member={member} now={seconds} id={detailId}/>

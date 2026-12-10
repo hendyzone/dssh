@@ -3,10 +3,10 @@ import type { TeamServiceState, TeamLive } from "./teamService";
 import { serviceMemberAvatar } from "./teamServicePresentation";
 import { memberDisplay } from "./memberDisplay";
 import { collaborationKey, type CollaborationProfile, type CollaborationSession } from "./collaboration";
-import { briefKey, matchSession, type SessionsSnapshot, type TaskBrief } from "./agentSessions";
+import { briefKey, deskStatus, matchSession, type SessionsSnapshot, type TaskBrief } from "./agentSessions";
 import { resolveTeamAvatar, type TeamAvatarStatus } from "./teamAvatar";
 import { matchingServers, memberKey, type TeamMember } from "./teamMembers";
-import { isTeamLead } from "./teamLead";
+import { isTeamDesk, isTeamLead } from "./teamLead";
 import { memberDoingTasks } from "./teamPanelStatus";
 import { activityStatus } from "./memberActivity";
 import type { IndexTask } from "./taskLookup";
@@ -63,7 +63,7 @@ export function buildOfficeMailDirectory(sources:OfficeTeamSource[],rosters:Reco
 export type OfficeServiceState = "connecting" | "online" | "offline" | "unauthorized" | "error";
 export interface OfficeService { state: OfficeServiceState; at?: number; tokenConfigured?: boolean }
 export interface OfficeMember {
-  id: string; name: string; isLead: boolean; status: TeamAvatarStatus;
+  id: string; name: string; isLead: boolean; isDesk?: boolean; status: TeamAvatarStatus;
   ai?: ServiceAi; aiEnabled?: boolean | null;
   taskText: string; taskSource: "board" | "manual" | "none"; paletteKey: string;
   /** Extra presentation data for the station card; all bounded strings, no credentials. */
@@ -148,10 +148,10 @@ export function officeTeamSources(profiles: Record<string, CollaborationProfile>
   return [...result.values()];
 }
 const shortText = (value: string) => value.trim().split(/\r?\n/)[0].slice(0, 100);
-function taskText(member: TeamMember, board?: OfficeBoard, live?: TeamLive, service = false): Pick<OfficeMember, "taskText" | "taskSource" | "taskFull"> {
+function taskText(member: TeamMember, board?: OfficeBoard, live?: TeamLive, service = false, isDesk = false): Pick<OfficeMember, "taskText" | "taskSource" | "taskFull"> {
   // With the team service the paper is the board's doing card only (filled in by the caller, dssh/T94):
-  // neither the hand-written note nor the collector binding stands in for it.
-  if (service) return {taskText:"",taskFull:"",taskSource:"none"};
+  // neither the hand-written note nor the collector binding stands in for it. Front-desk never shows a card.
+  if (service || isDesk) return {taskText:"",taskFull:"",taskSource:"none"};
   const session = board && !board.offline && board.snapshot ? matchSession(member, board.snapshot.sessions) : undefined;
   if (session && !session.stale && session.hostOk) {
     if (!session.taskCode) return { taskText: "暂无当前任务", taskSource: "board", taskFull: "" };
@@ -197,6 +197,8 @@ export function officeStatusCounts(members: OfficeMember[]) {
   return counts;
 }
 
+export const officeRoleRank = (m: Pick<OfficeMember, "isLead" | "isDesk">) => (m.isLead ? 0 : m.isDesk ? 1 : 2);
+
 export function buildOfficeSnapshot(sources: OfficeTeamSource[], rosters: Record<string, OfficeRoster>, context: OfficeBuildContext): OfficeSnapshot {
   const projects = new Map<string, OfficeProject>();
   for (const source of sources) {
@@ -212,6 +214,7 @@ export function buildOfficeSnapshot(sources: OfficeTeamSource[], rosters: Record
         workdir: source.profile.workdir, username: source.server.username,
       } : undefined;
       const isLead = isTeamLead(member, panelSelf);
+      const isDesk = !isLead && isTeamDesk(member);
       const display = memberDisplay(member, live, machines, isLead);
       const tenure: OfficeMember["tenure"] = member.tenure === "temporary" ? "temporary" : "resident";
       const forTask = tenure === "temporary" ? parseForTask(member.for_task) : undefined;
@@ -219,13 +222,16 @@ export function buildOfficeSnapshot(sources: OfficeTeamSource[], rosters: Record
       const forTaskDone = forTask && board?.forTasks?.[briefKey(forTask.project, forTask.code)] === "done" ? true : undefined;
       const machineName = display.machine;
       const machineRecord = machineName ? machines[machineName] : undefined;
-      const doingTasks = source.service && board && !board.offline && !isLead ? memberDoingTasks(member, { tasks: board.tasks, parentBy: board.parentBy }) : [];
+      const doingTasks = source.service && board && !board.offline && !isLead && !isDesk ? memberDoingTasks(member, { tasks: board.tasks, parentBy: board.parentBy }) : [];
       const doing = doingTasks.length ? { code: doingTasks[0].code, title: doingTasks[0].title.slice(0, 120), more: doingTasks.length - 1 } : undefined;
-      const activity = live?.activity ? activityStatus(live.activity, !!doing, Date.now() / 1000, isLead) : undefined;
+      const rawActivity = live?.activity ? activityStatus(live.activity, !!doing, Date.now() / 1000, isLead || isDesk) : undefined;
+      const activity = rawActivity && isDesk
+        ? deskStatus(rawActivity.tone !== "offline", rawActivity.duration, rawActivity.title)
+        : rawActivity;
       return {
         id: officeKey(JSON.stringify([source.id, memberKey(member)])), name: display.title,
-        isLead,
-        status: source.service ? serviceMemberAvatar(member, live, context.boards?.[source.id]?.offline ? undefined : matchSession(member, context.boards?.[source.id]?.snapshot?.sessions??[]), isLead) : resolveTeamAvatar(member, context), ...taskText(member, context.boards?.[source.id], live, source.service),
+        isLead, ...(isDesk ? { isDesk: true } : {}),
+        status: source.service ? serviceMemberAvatar(member, live, context.boards?.[source.id]?.offline ? undefined : matchSession(member, context.boards?.[source.id]?.snapshot?.sessions??[]), isLead, isDesk) : resolveTeamAvatar(member, context), ...taskText(member, context.boards?.[source.id], live, source.service, isDesk),
         ...(doing ? { doing, taskText: shortText(`${doing.code} · ${doing.title}`), taskFull: `${doing.code} · ${doing.title}`, taskSource: "board" as const } : {}),
         ...(activity ? { activity: { label: activity.label, tone: activity.tone, title: activity.title, duration: activity.duration, attention: activity.needsHuman } } : {}),
         paletteKey: officeKey(memberKey(member)),
@@ -242,7 +248,7 @@ export function buildOfficeSnapshot(sources: OfficeTeamSource[], rosters: Record
         liveState: live?.state, match: live?.match, detail: live?.detail?.slice(0, 200),
         since: live?.since ? Date.parse(live.since) || undefined : undefined,
       };
-    }).sort((a, b) => Number(b.isLead) - Number(a.isLead)) : [];
+    }).sort((a, b) => officeRoleRank(a) - officeRoleRank(b)) : [];
     project.sources.push({ id: source.id, label: source.label, availability: roster.availability, notice: roster.notice, members });
   }
   return { version: 1, themeId: context.themeId, animationEnabled: context.animationEnabled, mailAvailability: "unavailable", projects: [...projects.values()], ...(context.service ? { service: context.service } : {}) };

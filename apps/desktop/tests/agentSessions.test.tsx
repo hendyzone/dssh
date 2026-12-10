@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 import TeamDynamics from "../src/components/TeamDynamics";
 import TeamMembers from "../src/components/TeamMembers";
 import { briefTargets, isLeadMember, liveSnapshot, liveStatus, matchSession, normalizeHost, noteFreshness, parseAgentSessions, rankMembers, rosterStatus, summarizeTeam } from "../src/lib/agentSessions";
+import { findProjectDesk, isDeskSession, isTeamDesk, isTeamLead } from "../src/lib/teamLead";
 import { emptyProfile } from "../src/lib/collaboration";
 import { boardSource, clearBoardCache, defaultLookupSettings } from "../src/lib/taskLookup";
 import type { TeamMember } from "../src/lib/teamMembers";
@@ -185,6 +186,54 @@ describe("Lead 备注 freshness and offline fallback", () => {
     expect(isLeadMember(tmuxLead)).toBe(true);
     expect(isLeadMember(member("x", { role: "worker", email: "dcollab-cw1-lead@example.invalid" }))).toBe(true);
     expect(isLeadMember(member("x", { role: "worker", email: "plain-worker@example.invalid" }))).toBe(false);
+  });
+  it("recognises front-desk sessions/members and ensures isTeamLead returns false for them", () => {
+    expect(isDeskSession("dcollab-desk")).toBe(true);
+    expect(isDeskSession("DCOLLAB-DESK")).toBe(true);
+    expect(isDeskSession("dcollab-lead")).toBe(false);
+    expect(isDeskSession("desk-helper")).toBe(false);
+
+    const byRoleZh = member("x", { role: "前台 · agy · x", email: "dcollab-cw3desk-agy@example.invalid", tmux: { id: "$4", created: 4, name: "dcollab-cw3desk-agy" } });
+    const byRoleEn = member("x", { role: "Desk · agy · x", tmux: { id: "$5", created: 5, name: "custom" } });
+    const byTmux = member("x", { role: "worker", tmux: { id: "$6", created: 6, name: "dcollab-desk" } });
+    const notDesktop = member("x", { role: "Desktop · support", tmux: { id: "$7", created: 7, name: "worker-dcollab-cw1-codex" } });
+    const plainWorker = member("worker-dcollab-cw1-codex", { role: "worker" });
+    const lead = member("dcollab-lead", { role: "Lead", email: "dcollab-cw1-lead@example.invalid", tmux: { id: "$8", created: 8, name: "dcollab-lead" } });
+
+    expect(isTeamDesk(byRoleZh)).toBe(true);
+    expect(isTeamDesk(byRoleEn)).toBe(true);
+    expect(isTeamDesk(byTmux)).toBe(true);
+    expect(isTeamDesk(notDesktop)).toBe(false);
+    expect(isTeamDesk(plainWorker)).toBe(false);
+    expect(isTeamDesk(lead)).toBe(false);
+
+    // isTeamLead must always return false for front-desk members, even if self matches their tmux session.
+    const self = { tmuxId: "$4", tmuxCreated: 4, workdir: byRoleZh.workdir, username: byRoleZh.username };
+    expect(isTeamLead(byRoleZh, self)).toBe(false);
+    expect(isTeamLead(byRoleEn)).toBe(false);
+    expect(isTeamLead(byTmux)).toBe(false);
+    expect(findProjectDesk([plainWorker, lead, byRoleZh], "demo")).toBe(byRoleZh);
+    expect(findProjectDesk([plainWorker, lead, byRoleZh], "other")).toBeUndefined();
+  });
+  it("groups front-desk members under lead right after the Lead with online/offline status", () => {
+    const lead = member("dcollab-lead", { role: "Lead", tmux: { id: "$1", created: 1, name: "dcollab-lead" } });
+    const desk = member("dcollab-desk", { role: "前台 · agy · x", tmux: { id: "$2", created: 2, name: "dcollab-desk" } });
+    const free = member("worker-demo-free", { role: "worker" });
+    const snap = parseAgentSessions(payload([
+      row("worker-demo-free", { state: "idle" }),
+      row("dcollab-desk", { state: "idle", task_code: "T1", task_status: "doing" }),
+      row("dcollab-lead", { state: "idle" }),
+    ]));
+    const ranked = rankMembers([free, desk, lead], snap, (m) => isTeamLead(m));
+    expect(ranked.map((r) => [r.member.tmux.name, r.status.group, r.status.label])).toEqual([
+      ["dcollab-lead", "lead", "空闲"],
+      ["dcollab-desk", "lead", "前台 · 在线"],
+      ["worker-demo-free", "available", "空闲·可派活"],
+    ]);
+    expect(summarizeTeam(ranked, snap)).toEqual({ live: true, attention: 0, waitLead: 0, longestWaitLead: "", review: 0, available: 1 });
+    expect(liveStatus(session("dcollab-desk", { state: "gone" }), NOW, 180, false, true)).toMatchObject({ group: "lead", label: "前台 · 离线" });
+    expect(liveStatus(undefined, NOW, 180, false, true)).toMatchObject({ group: "lead", label: "前台 · 离线" });
+    expect(rosterStatus(false, true)).toMatchObject({ group: "lead", label: "前台 · 离线" });
   });
 });
 

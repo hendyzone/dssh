@@ -2,7 +2,7 @@ import { useAgentSessions } from "../lib/agentSessions";
 import type { CollaborationProfile } from "../lib/collaboration";
 import { memberDisplay } from "../lib/memberDisplay";
 import type { BoardSource } from "../lib/taskLookup";
-import { isTeamLead } from "../lib/teamLead";
+import { isTeamDesk, isTeamLead } from "../lib/teamLead";
 import { memberKey } from "../lib/teamMembers";
 import { memberDoingTaskFromIndex, teamMemberStatus } from "../lib/teamPanelStatus";
 import { useTeamService } from "../lib/teamService";
@@ -32,10 +32,12 @@ export default function PaneMemberStatus({ pane, profile, board, onOpenTask, onO
   const self = profile?.project === project
     ? { tmuxId: profile.tmuxId, tmuxCreated: profile.tmuxCreated, workdir: profile.workdir, username: pane.server.username }
     : undefined;
-  const status = teamMemberStatus(member, { serviceLive: service.snapshots[project]?.live, live, lead: isTeamLead(member, self) });
+  const lead = isTeamLead(member, self);
+  const desk = !lead && isTeamDesk(member);
+  const status = teamMemberStatus(member, { serviceLive: service.snapshots[project]?.live, live, lead });
   const name = memberDisplay(member).title;
   // The card is the board's doing card only; the hand-written 「当前在做」 is never parsed (dssh/T94).
-  const task = memberDoingTaskFromIndex(member, live);
+  const task = lead || desk ? undefined : memberDoingTaskFromIndex(member, live);
   const card = task ? `${task.project}/${task.code}` : "";
   return <div className="pane-member" role="group" aria-label={`当前窗格 · ${name}`}>
     <span className={`team-live-dot is-${status.tone}`} role="img" aria-label={status.label} title={status.title ?? status.label}/>

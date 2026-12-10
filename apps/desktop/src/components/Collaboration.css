@@ -21,6 +21,7 @@
 .team-toolbar{justify-content:space-between}
 /* 合并列表的工具栏换行与间距只作用于本视图，TeamMembership 的工具栏保持原样 */
 .team-dynamics .team-toolbar{flex-wrap:wrap;gap:6px 10px}
+.team-dynamics .team-lead-entry-group{display:inline-flex;align-items:center;gap:4px}
 .team-toolbar-title{display:flex;align-items:baseline;gap:6px;min-width:0}
 .team-toolbar-title strong{font-size:13px;white-space:nowrap}
 .team-toolbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-left:auto}

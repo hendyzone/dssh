@@ -124,3 +124,31 @@ it("exposes full state meaning and handwritten provenance as readable text beyon
  const status=within(station).getByText("正在编程（程序状态）",{selector:"span.office-sr-only"});expect(status.closest('[aria-hidden="true"]')).toBeNull();expect(status.className).toBe("office-sr-only");
  const note=within(station).getByText("成员手写 ·");expect(note.closest('[aria-hidden="true"]')).toBeNull();expect(note.parentElement?.textContent).toContain("成员手写 · Task 0");expect(view.container.querySelectorAll('.office-station')).toHaveLength(6);
 });
+
+it("places front-desk after Lead without doing cards and labels it 前台 · 在线/离线",()=>{
+ const lead:TeamMember={...member,email:"alpha-lead@example.invalid",role:"Lead",tmux:{id:"$3",created:124,name:"alpha-lead"}};
+ const desk:TeamMember={...member,email:"alpha-cw3desk-agy@example.invalid",role:"前台 · agy · x",tmux:{id:"$4",created:125,name:"alpha-desk"}};
+ const deskOffline:TeamMember={...member,email:"alpha-desk-off@example.invalid",role:"Desk · agy",tmux:{id:"$5",created:126,name:"alpha-desk-off"}};
+ const snapshot=buildOfficeSnapshot(
+  [{id:"svc",project:"alpha",label:"alpha",profile:{...emptyProfile(),project:"alpha"},service:true} as never],
+  {svc:{availability:"ready",notice:"",members:[member,desk,deskOffline,lead],live:{
+   [lead.email]:{key:lead.email,match:"exact",state:"idle",detail:""},
+   [desk.email]:{key:desk.email,match:"exact",state:"idle",detail:"",activity:{state:"idle"}},
+   [deskOffline.email]:{key:deskOffline.email,match:"gone",state:"unknown",detail:"",activity:{state:"offline"}},
+   [member.email]:{key:member.email,match:"exact",state:"idle",detail:""},
+  }}},
+  {servers:[server],sessions:[],boards:{svc:{briefs:{},offline:false,tasks:[{project:"alpha",code:"T9",title:"任务",status_key:"doing",assignee:"alpha-cw3desk-agy",updated_at:""}],parentBy:{}}},themeId:"one-light",animationEnabled:false},
+ );
+ const seats=snapshot.projects[0].sources[0].members;
+ expect(seats.map(s=>s.name)).toEqual(["alpha-lead","alpha-cw3desk-agy","alpha-desk-off","worker"]);
+ expect(seats[1].doing).toBeUndefined();
+ expect(seats[1]).toMatchObject({isLead:false,isDesk:true,taskText:"",activity:{label:"前台 · 在线",attention:false}});
+ expect(seats[2]).toMatchObject({isLead:false,isDesk:true,taskText:"",activity:{label:"前台 · 离线",attention:false}});
+ const view=render(<TeamOffice snapshot={snapshot}/>);
+ const deskArticle=view.container.querySelector('[aria-label="工位 alpha-cw3desk-agy"]')!;
+ expect(deskArticle.querySelector(".office-lead-label")?.textContent).toBe("前台");
+ expect(deskArticle.querySelector(".office-member-status")?.textContent).toBe("前台 · 在线");
+ expect(deskArticle.querySelector(".office-station-paper")).toBeNull();
+ const offArticle=view.container.querySelector('[aria-label="工位 alpha-desk-off"]')!;
+ expect(offArticle.querySelector(".office-member-status")?.textContent).toBe("前台 · 离线");
+});
