@@ -3,14 +3,15 @@ import {findProjectDesk,isTeamDesk} from "../lib/teamLead";
 import TeamServiceAi from "./TeamServiceAi";
 import {serviceAi} from "../lib/serviceAi";
 import type { TeamLive } from "../lib/teamService";
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {AppWindow,ExternalLink,Plus,RefreshCw} from "lucide-react";
 import {type CollaborationProfile} from "../lib/collaboration";
 import {memberConnection,memberKey,type TeamMember} from "../lib/teamMembers";
 import {memberDisplay} from "../lib/memberDisplay";
 import type {TeamNavigation} from "./TeamMembers";
 import {Button} from "./ui/button";
-import type {BoardSource} from "../lib/taskLookup";
+import {loadTaskLightMembers, type BoardSource, type TaskLightMember} from "../lib/taskLookup";
+import TaskLightMembers from "./TaskLightMembers";
 import {STATUS_GROUPS,ago,briefKey,isLeadMember,liveSnapshot,rankMembers,summarizeTeam,useAgentSessions,type LiveSessions,type LiveStatus,type StatusGroup} from "../lib/agentSessions";
 import TeamLiveSummary from "./TeamLiveSummary";
 import TeamOffice from "./TeamOffice";
@@ -25,6 +26,29 @@ const FILTER_KEYS:readonly StatusGroup[]=["attention","waitLead","available"];
 const GROUP_ORDER:readonly {key:StatusGroup;label:string;title?:string}[]=[
   ...STATUS_GROUPS,
 ];
+
+const taskTargetKey = (project: string, code: string) => `${project}/${code}`;
+
+function useTaskLightMembers(board: BoardSource | undefined, targets: { project: string; code: string }[]): Record<string, TaskLightMember[]> {
+  const unique = useMemo(() => {
+    const map = new Map<string, { project: string; code: string }>();
+    for (const t of targets) {
+      if (t.project && t.code) map.set(taskTargetKey(t.project, t.code), t);
+    }
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [targets]);
+  const signature = board ? `${board.key}|${unique.map(([k]) => k).join(",")}` : "";
+  const [byTask, setByTask] = useState<Record<string, TaskLightMember[]>>({});
+  useEffect(() => {
+    if (!board || !unique.length) { setByTask({}); return; }
+    let alive = true;
+    void Promise.all(unique.map(async ([key, t]) => [key, await loadTaskLightMembers(board, t.project, t.code)] as const))
+      .then(entries => { if (alive) setByTask(Object.fromEntries(entries)); })
+      .catch(() => { if (alive) setByTask({}); });
+    return () => { alive = false; };
+  }, [signature]);
+  return byTask;
+}
 
 /** `live`: the panel's shared collector data (so the merged view shows one snapshot); polled here when omitted. */
 export default function TeamDynamics({sessionId,profile,navigation,members:rosterMembers,board,live:shared,
@@ -60,6 +84,14 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
   const hasServiceStatus=serviceLive !== undefined && members.some(member=>serviceLive[memberKey(member)]?.match!=="no_agent");
   const ranked=rankMembers(members,snapshot,isLead,isDesk).map(row=>presentTeamRow(row,serviceLive,live,isLead(row.member)))
     .sort((a,b)=>a.status.rank-b.status.rank||a.index-b.index);
+  const taskTargets = useMemo(() => ranked.flatMap(({ member: m, session }) => {
+    if (isDesk(m)) return [];
+    const doing = memberDoingTasks(m, live);
+    if (doing.length) return doing.map(t => ({ project: t.project, code: t.code }));
+    if (serviceLive === undefined && session?.project && session?.taskCode) return [{ project: session.project, code: session.taskCode }];
+    return [];
+  }), [ranked, live, serviceLive]);
+  const lightByTask = useTaskLightMembers(board, taskTargets);
   const pinned=new Set(pinnedKeys??[]);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
@@ -157,6 +189,17 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
     const desk=isDesk(m);
     // 「在干哪张卡」只看看板 doing 卡；与下面「有没有在干」的活动态并排，各说各的。前台不计 doing 卡。
     const doing=desk?[]:memberDoingTasks(m,live);
+    const activeTasks = desk ? [] : (doing.length ? doing : (serviceLive === undefined && session?.project && session?.taskCode ? [{ project: session.project, code: session.taskCode }] : []));
+    const lightMembers = (() => {
+      const seen = new Set<string>();
+      const out: TaskLightMember[] = [];
+      for (const t of activeTasks) {
+        for (const lm of lightByTask[taskTargetKey(t.project, t.code)] ?? []) {
+          if (!seen.has(lm.name)) { seen.add(lm.name); out.push(lm); }
+        }
+      }
+      return out;
+    })();
     const cardBadge=desk?null:doing.length
       ?<button type="button" className="team-card-badge" disabled={!onOpenTaskDetail}
         title={doing.map(t=>`${t.code} ${t.title}`).join("\n")+(doing.length>1?"\n同一个箱有多张进行中的卡，分配可能有问题":"")}
@@ -171,6 +214,7 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
       :null;
     const details=<div className="team-card-expanded">
       {session&&<p className="team-live-detail">分支 {session.branch||"—"} · {session.commitHash||"—"}{session.lastLine&&<><br/>最后一行：{session.lastLine}</>}</p>}
+      {compact&&<TaskLightMembers members={lightMembers} compact/>}
       <TeamServiceAi ai={ai} enabled={aiEnabled}/>
       {open&&renderMemberAdmin?.(m)}
       <Button size="sm" aria-label={`打开终端 · ${display.title}`} disabled={!server||busy} onClick={()=>server&&void perform(()=>navigation.onOpen(m,server))}>打开终端</Button>
@@ -208,6 +252,7 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
             {session&&session.dirty>0&&<span className="team-live-dirty">未提交 {session.dirty} 个文件</span>}
           </div>
           :null}
+        <TaskLightMembers members={lightMembers} compact/>
       </summary>
       {details}
     </details>;

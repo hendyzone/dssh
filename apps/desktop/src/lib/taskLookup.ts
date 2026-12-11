@@ -22,6 +22,16 @@ export interface BoardTask extends IndexTask {
 }
 export interface BoardStatus { key: string; name: string; color: string }
 export interface BoardDependency { code: string; title: string; status_key: string; completed: boolean }
+export interface TaskLightMember {
+  name: string;
+  kind: "light";
+  role: string;
+  tool: string;
+  model: string;
+  state: string;
+  runs: number;
+  run_seconds: number;
+}
 export interface BoardProject { slug: string; name: string; archived?: boolean; parent?: string }
 export interface TaskIndex { project: string; tasks: IndexTask[]; byCode: Map<string, IndexTask>; fetchedAt: number }
 
@@ -180,7 +190,32 @@ export async function get<T>(source: BoardSource, path: string, index = false): 
   catch { throw new BoardError("format", "看板返回格式无效"); }
 }
 const str = (value: unknown) => (value == null ? "" : String(value));
+const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0);
 const slugPath = (project: string) => `/api/v1/projects/${project}`;
+
+export function parseTaskLightMembers(raw: unknown): TaskLightMember[] {
+  if (!raw || typeof raw !== "object" || !Array.isArray((raw as { members?: unknown }).members)) return [];
+  return (raw as { members: unknown[] }).members
+    .filter((m): m is Record<string, unknown> => !!m && typeof m === "object" && (m as { kind?: unknown }).kind === "light" && typeof (m as { name?: unknown }).name === "string" && !!(m as { name: string }).name.trim())
+    .map(m => ({
+      name: str(m.name).trim(),
+      kind: "light" as const,
+      role: str(m.role).trim(),
+      tool: str(m.tool).trim(),
+      model: str(m.model).trim(),
+      state: str(m.state).trim() || "waiting",
+      runs: num(m.runs),
+      run_seconds: num(m.run_seconds),
+    }));
+}
+
+export function loadTaskLightMembers(source: BoardSource, project: string, code: string, force = false): Promise<TaskLightMember[]> {
+  if (!isIdentifier(project) || !isIdentifier(code)) return Promise.resolve([]);
+  return cached(`${source.key}|members|${project}|${code}`, async () => {
+    const data = await get<{ members?: unknown }>(source, `${slugPath(project)}/tasks/${code}/members`);
+    return parseTaskLightMembers(data);
+  }, force, 30_000).catch(() => []);
+}
 
 export function listProjects(source: BoardSource, force = false): Promise<BoardProject[]> {
   return cached(`${source.key}|projects`, async () => {
@@ -356,6 +391,7 @@ export function openBoard(url: string): Promise<void> { return invoke("taskboard
 export interface TaskCardData {
   project: string; task: BoardTask; status?: BoardStatus; statuses: BoardStatus[];
   dependencies: (BoardDependency & { status?: BoardStatus })[]; slugs: string[];
+  lightMembers?: TaskLightMember[];
 }
 export type LookupResult =
   | { kind: "task"; card: TaskCardData }
@@ -369,10 +405,11 @@ async function ensureProject(source: BoardSource, project: string): Promise<Boar
 export async function loadCard(source: BoardSource, project: string, code: string): Promise<TaskCardData> {
   const projects = await ensureProject(source, project);
   const base = `${slugPath(project)}/tasks/${code}`;
-  const [raw, deps, statuses] = await Promise.all([
+  const [raw, deps, statuses, lightMembers] = await Promise.all([
     get<Record<string, unknown>>(source, base),
     get<{ dependencies?: unknown }>(source, `${base}/dependencies`),
     listStatuses(source, project).catch(() => [] as BoardStatus[]),
+    loadTaskLightMembers(source, project, code, true),
   ]);
   if (!raw || typeof raw.code !== "string") throw new BoardError("task", `项目「${project}」中没有编号「${code}」`);
   const task: BoardTask = {
@@ -384,7 +421,7 @@ export async function loadCard(source: BoardSource, project: string, code: strin
   const dependencies = (Array.isArray(deps?.dependencies) ? deps!.dependencies : []).map(d => d as Record<string, unknown>)
     .filter(d => typeof d.code === "string")
     .map(d => ({ code: str(d.code), title: str(d.title), status_key: str(d.status_key), completed: d.completed === true, status: byKey.get(str(d.status_key)) }));
-  return { project, task, status: byKey.get(task.status_key), statuses, dependencies, slugs: projects.map(p => p.slug) };
+  return { project, task, status: byKey.get(task.status_key), statuses, dependencies, slugs: projects.map(p => p.slug), lightMembers };
 }
 /**
  * With a project (typed or current): resolve the code in that project, completing an omitted

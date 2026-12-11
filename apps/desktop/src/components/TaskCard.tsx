@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { boardLink, formatAge, openBoard, shortName, type BoardSource, type TaskCardData } from "../lib/taskLookup";
+import TaskLightMembers from "./TaskLightMembers";
 import { Button } from "./ui/button";
 import "./TaskLookup.css";
 
@@ -43,6 +44,7 @@ export default function TaskCard({ card, source, onOpenCode, onClose, now = Date
         </button>
       </li>)}</ul>
     </div>}
+    <TaskLightMembers members={card.lightMembers}/>
     {task.detail && <details className="tb-card-detail"><summary>详细记录</summary><pre>{task.detail}</pre></details>}
     <footer className="tb-card-foot">
       <Button size="sm" variant="outline" title={boardLink(source, project, task.code)} onClick={() => { setOpenError(""); openBoard(boardLink(source, project, task.code)).catch(e => setOpenError(String(e))); }}>在看板中打开</Button>
