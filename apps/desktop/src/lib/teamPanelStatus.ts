@@ -1,5 +1,6 @@
-import {liveSnapshot, rankMembers, type AgentSession, type LiveSessions, type LiveStatus} from "./agentSessions";
+import {deskStatus, liveSnapshot, rankMembers, type AgentSession, type LiveSessions, type LiveStatus} from "./agentSessions";
 import {taskInMemberScope, rosterTaskboardProject} from "./taskLookup";
+import {isTeamDesk} from "./teamLead";
 import {memberKey, type TeamMember} from "./teamMembers";
 import type {TeamLive} from "./teamService";
 import {serviceMemberStatus} from "./teamServicePresentation";
@@ -24,6 +25,15 @@ export function memberDoingTaskFromIndex(member: TeamMember, live: Pick<LiveSess
   return task ? { project: task.project, code: task.code } : undefined;
 }
 
+function deskPanelStatus(base:LiveStatus, collector:AgentSession|undefined, live:LiveSessions, activity:ServiceActivity|undefined, now:number):LiveStatus {
+  const fromActivity=activity && activityStatus(activity, false, now, true);
+  if(fromActivity)return deskStatus(fromActivity.tone!=="offline", fromActivity.duration, fromActivity.title);
+  const collectorOffline=live.snapshot?.collectorOffline===true || collector?.leaseStatus==="unknown";
+  if(collectorOffline)return deskStatus(false);
+  const offline=base.tone==="offline" || base.tone==="gone" || base.tone==="none";
+  return deskStatus(!offline, base.duration, base.title);
+}
+
 /**
  * Which card and whether it is being worked on are two separate facts (plan §3.4): a doing card no
  * longer forces 「工作中」. With an activity from the team service the status is that activity; the
@@ -31,6 +41,7 @@ export function memberDoingTaskFromIndex(member: TeamMember, live: Pick<LiveSess
  */
 export function teamPanelStatus(member:TeamMember, base:LiveStatus, collector:AgentSession|undefined, live:LiveSessions, lead=false, activity?:ServiceActivity, stateSince=0):LiveStatus {
   const now=live.snapshot?.now??Date.now()/1000;
+  if(!lead && isTeamDesk(member))return deskPanelStatus(base, collector, live, activity, now);
   const fromActivity=activity && activityStatus(activity, !lead && memberDoingTasks(member, live).length>0, now, lead);
   if(fromActivity)return fromActivity;
   if(lead)return {...base,group:"lead",label:base.group==="available"?"空闲":base.label};
@@ -58,8 +69,9 @@ type TeamRow = {member:TeamMember;session?:AgentSession;status:LiveStatus};
 export function presentTeamRow<R extends TeamRow>(row:R, serviceLive:Record<string,TeamLive>|undefined, live:LiveSessions, lead=false):R {
   const original=row.session;
   const report=serviceLive?.[memberKey(row.member)];
+  const desk=!lead && isTeamDesk(row.member);
   const presented:R=serviceLive===undefined || report?.match==="no_agent" ? row : {
-    ...row,...serviceMemberStatus(row.member,report,row.session,liveSnapshot(live)?.now??Date.now()/1000,lead),
+    ...row,...serviceMemberStatus(row.member,report,row.session,liveSnapshot(live)?.now??Date.now()/1000,lead,desk),
   };
   return {...presented,status:teamPanelStatus(row.member,presented.status,original,live,lead,report?.activity,presented.session?.stateSince)};
 }

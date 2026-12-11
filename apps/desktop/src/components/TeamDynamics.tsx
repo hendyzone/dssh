@@ -1,4 +1,5 @@
-import {presentTeamRow,teamLeadStatus,memberDoingTasks} from "../lib/teamPanelStatus";
+import {presentTeamRow,teamLeadStatus,teamMemberStatus,memberDoingTasks} from "../lib/teamPanelStatus";
+import {findProjectDesk,isTeamDesk} from "../lib/teamLead";
 import TeamServiceAi from "./TeamServiceAi";
 import {serviceAi} from "../lib/serviceAi";
 import type { TeamLive } from "../lib/teamService";
@@ -20,9 +21,9 @@ import type { OfficeSnapshot } from "../lib/teamOffice";
 /** Groups rendered as one compact row per member; everything else gets a full card. */
 const COMPACT_GROUPS:ReadonlySet<StatusGroup>=new Set(["lead","available","other","rosterUnknown"]);
 const FILTER_KEYS:readonly StatusGroup[]=["attention","waitLead","available"];
-/** The team list is worker-only; Lead navigation stays in the compact header. */
+/** Lead rows (front-desk) stay above workers when present; Lead itself stays in the compact header. */
 const GROUP_ORDER:readonly {key:StatusGroup;label:string;title?:string}[]=[
-  ...STATUS_GROUPS.filter(g=>g.key!=="lead"),
+  ...STATUS_GROUPS,
 ];
 
 /** `live`: the panel's shared collector data (so the merged view shows one snapshot); polled here when omitted. */
@@ -48,13 +49,16 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
 }){
   const self={...profile,username:navigation.server.username};
   const isLead=(m:TeamMember)=>isLeadMember(m,self);
-  const members=rosterMembers.filter(m=>!isLead(m));      // Worker rows feed the shared live collector.
+  const isDesk=(m:TeamMember)=>!isLead(m)&&isTeamDesk(m);
+  const members=rosterMembers.filter(m=>!isLead(m));      // Worker and front-desk rows feed the shared live collector.
+  const workers=members.filter(m=>!isDesk(m));
   const own=useAgentSessions(shared?undefined:board,members);
   const live=shared??own;
   const snapshot=liveSnapshot(live);
   const leadMember=rosterMembers.find(isLead);
+  const deskMember=leadMember?findProjectDesk(rosterMembers,leadMember.project||profile.project):undefined;
   const hasServiceStatus=serviceLive !== undefined && members.some(member=>serviceLive[memberKey(member)]?.match!=="no_agent");
-  const ranked=rankMembers(members,snapshot,isLead).map(row=>presentTeamRow(row,serviceLive,live,isLead(row.member)))
+  const ranked=rankMembers(members,snapshot,isLead,isDesk).map(row=>presentTeamRow(row,serviceLive,live,isLead(row.member)))
     .sort((a,b)=>a.status.rank-b.status.rank||a.index-b.index);
   const pinned=new Set(pinnedKeys??[]);
   const [busy,setBusy]=useState(false);
@@ -125,6 +129,7 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
   const groupOpen=(key:StatusGroup)=>{
     if(activeFilter===key)return true;                             // a filtered group must be visible
     if(key===locatedGroup&&openGroups[key]===undefined)return true; // the member located from the status bar
+    if(key==="lead")return openGroups[key]??true;                  // front-desk members under Lead start visible
     return openGroups[key]??!COMPACT_GROUPS.has(key);              // idle rows start folded
   };
   const filtered=!!activeFilter;
@@ -149,9 +154,10 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
     const actions=<span className="team-ai-row-actions">
       <Button size="icon-sm" variant="ghost" disabled={!server||busy} aria-label={`打开 · ${display.title}`} title={server?"打开终端":"未找到对应连接"} onClick={e=>{e.preventDefault();e.stopPropagation();if(server)void perform(()=>navigation.onOpen(m,server));}}><ExternalLink size={14}/></Button>
     </span>;
-    // 「在干哪张卡」只看看板 doing 卡；与下面「有没有在干」的活动态并排，各说各的。
-    const doing=memberDoingTasks(m,live);
-    const cardBadge=doing.length
+    const desk=isDesk(m);
+    // 「在干哪张卡」只看看板 doing 卡；与下面「有没有在干」的活动态并排，各说各的。前台不计 doing 卡。
+    const doing=desk?[]:memberDoingTasks(m,live);
+    const cardBadge=desk?null:doing.length
       ?<button type="button" className="team-card-badge" disabled={!onOpenTaskDetail}
         title={doing.map(t=>`${t.code} ${t.title}`).join("\n")+(doing.length>1?"\n同一个箱有多张进行中的卡，分配可能有问题":"")}
         onClick={event=>{event.preventDefault();event.stopPropagation();onOpenTaskDetail?.(doing[0].project,doing[0].code);}}>
@@ -160,7 +166,7 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
       </button>
       :<span className="team-card-badge is-none" title="看板上没有这个箱名下进行中的卡">无卡</span>;
     const stateChip=<span className={`team-live-badge is-${status.tone}`} title={status.title}>{status.label}</span>;
-    const lastCard=session?.taskCode
+    const lastCard=!desk&&session?.taskCode
       ?<span className="team-compact-card" title={`上一张卡 ${session.taskCode}${brief?.brief||brief?.title?` · ${brief.brief||brief.title}`:""}`}>{session.taskCode} ✓</span>
       :null;
     const details=<div className="team-card-expanded">
@@ -208,8 +214,8 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
   };
   return <section className="team-dynamics" aria-label="团队动态" ref={sectionRef}>
     <div className="team-toolbar">
-      <div className="team-toolbar-title"><strong>团队 · {members.length} 人</strong><small>{serviceLive !== undefined?"团队服务实时同步":"看板实时 · 每分钟刷新"}</small></div>
-      {leadMember&&(()=>{const {server}=connection(leadMember);const display=memberDisplay(leadMember,undefined,undefined,true);const status=teamLeadStatus(leadMember,serviceLive,live);return <Button size="sm" variant="ghost" className="team-lead-entry" data-member-key={memberKey(leadMember)} aria-label={`打开 Lead · ${display.title}`} disabled={!server||busy} onClick={()=>server&&void perform(()=>navigation.onOpen(leadMember,server))}><span className={`team-live-dot is-${status.tone}`} aria-hidden="true"/>{display.title}</Button>;})()}
+      <div className="team-toolbar-title"><strong>团队 · {workers.length} 人</strong><small>{serviceLive !== undefined?"团队服务实时同步":"看板实时 · 每分钟刷新"}</small></div>
+      {leadMember&&(()=>{const {server}=connection(leadMember);const display=memberDisplay(leadMember,undefined,undefined,true);const status=teamLeadStatus(leadMember,serviceLive,live);const deskTarget=deskMember?connection(deskMember):undefined;const deskStatus=deskMember?teamMemberStatus(deskMember,{serviceLive,live,lead:false}):undefined;return <span className="team-lead-entry-group"><Button size="sm" variant="ghost" className="team-lead-entry" data-member-key={memberKey(leadMember)} aria-label={`打开 Lead · ${display.title}`} disabled={!server||busy} onClick={()=>server&&void perform(()=>navigation.onOpen(leadMember,server))}><span className={`team-live-dot is-${status.tone}`} aria-hidden="true"/>{display.title}</Button>{deskMember&&<Button size="sm" variant="ghost" className="team-desk-entry" title={deskTarget?.server?`打开前台 · ${deskMember.tmux.name}`:"未找到对应连接"} disabled={!deskTarget?.server||busy} onClick={()=>deskTarget?.server&&void perform(()=>navigation.onOpen(deskMember,deskTarget.server))}>{deskStatus&&<span className={`team-live-dot is-${deskStatus.tone}`} aria-hidden="true"/>}问前台</Button>}</span>;})()}
       <TeamLiveSummary serviceMode={hasServiceStatus} board={board} live={live} summary={summarizeTeam(ranked,snapshot??(hasServiceStatus?{sessions:[],now:Date.now()/1000,ttlSeconds:180,alertAfterSeconds:600,collectedAt:0}:undefined))} filter={activeFilter} onFilter={toggleFilter}/>
       {activeFilter&&<Button size="sm" variant="ghost" onClick={()=>setFilter(undefined)}>清除筛选</Button>}
       <div className="team-toolbar-actions">

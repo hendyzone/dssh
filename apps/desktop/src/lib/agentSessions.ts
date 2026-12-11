@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BoardError, cached, formatAge, get, isIdentifier, listProjects, listStatuses, taskIndex, taskIndexProjects, buildProjectParentMap, rosterTaskIndexInputs, type IndexTask, type BoardSource } from "./taskLookup";
 import type { TeamMember } from "./teamMembers";
-import { isTeamLead, type LeadPanelSelf } from "./teamLead";
+import { isTeamDesk, isTeamLead, type LeadPanelSelf } from "./teamLead";
 
 /**
  * Live member status from the taskboard collector (`GET /api/v1/projects/<p>/agent-sessions`).
@@ -112,16 +112,44 @@ export interface LiveStatus {
 const ALERT = new Set(["stuck", "input_pending", "waiting_input"]);
 /** Card states that mean the worker handed back and the Lead has to move: still in progress / blocked. */
 export const WAIT_LEAD_STATUSES: ReadonlySet<string> = new Set(["doing", "blocked"]);
-const RANK: Record<string, number> = { lead: -1, stuck: 0, input_pending: 1, waiting_input: 2, gone_doing: 3, wait_lead: 4, review: 5, running: 6, idle: 7, offline: 8, gone: 9, unknown: 8, none: 10 };
+const RANK: Record<string, number> = { lead: -2, desk: -1, stuck: 0, input_pending: 1, waiting_input: 2, gone_doing: 3, wait_lead: 4, review: 5, running: 6, idle: 7, offline: 8, gone: 9, unknown: 8, none: 10 };
 const iso = (seconds: number) => (seconds > 0 ? new Date(seconds * 1000).toISOString() : "");
 export const ago = (seconds: number, now: number) => formatAge(iso(seconds), now * 1000);
+
+export const DESK_ONLINE_LABEL = "前台 · 在线";
+export const DESK_OFFLINE_LABEL = "前台 · 离线";
+
+/** Front-desk status: always grouped under `lead` after the project Lead, only online/offline. */
+export function deskStatus(online: boolean, duration = "", title?: string): LiveStatus {
+  return {
+    rank: RANK.desk,
+    tone: online ? "run" : "offline",
+    group: "lead",
+    label: online ? DESK_ONLINE_LABEL : DESK_OFFLINE_LABEL,
+    needsHuman: false,
+    duration,
+    ...(title ? { title } : {}),
+  };
+}
 
 /**
  * Live status of one session. An idle worker is split by its card: no card (or one that is done /
  * deferred) → 「空闲·可派活」; card doing / blocked → 「等 Lead」; card in review → 「已交付·待验收」.
  * `lead` marks the Lead's own session, which is never 「waiting for the Lead」 nor 「available」.
+ * `desk` marks the front-desk session, always grouped under `lead` with online/offline text.
  */
-export function liveStatus(session: AgentSession | undefined, now: number, ttlSeconds = 180, lead = false): LiveStatus {
+export function liveStatus(session: AgentSession | undefined, now: number, ttlSeconds = 180, lead = false, desk = false): LiveStatus {
+  if (desk && !lead) {
+    if (!session) return deskStatus(false, "", "看板没有这个前台会话的记录：会话名与名单不一致，或这台机器不在采集范围内");
+    const duration = session.stateSince ? ago(session.stateSince, now) : "";
+    if (session.state !== "gone" && !session.hostOk)
+      return deskStatus(false, duration, `这台机器本轮探测失败${session.hostError ? "：" + session.hostError : ""}`);
+    if (session.stale)
+      return deskStatus(false, duration, `超过 ${ttlSeconds} 秒没采集到（采集进程停了？）`);
+    if (session.state === "gone" || session.state === "unknown")
+      return deskStatus(false, duration);
+    return deskStatus(true, duration);
+  }
   if (!session) return { rank: RANK.none, tone: "none", group: lead ? "lead" : "other", label: "看板未采集到会话", needsHuman: false, duration: "", title: "看板没有这个 tmux 会话的记录：会话名与名单不一致，或这台机器不在采集范围内" };
   const duration = session.stateSince ? ago(session.stateSince, now) : "";
   const status = (s: Omit<LiveStatus, "duration">): LiveStatus => ({ ...s, duration, ...(lead ? { group: "lead" as const, rank: RANK.lead } : {}) });
@@ -150,7 +178,8 @@ export function liveStatus(session: AgentSession | undefined, now: number, ttlSe
 }
 
 /** No live data: the hand-written 「当前在做」 is a note, not a state (dssh/T94), so the state is unknown. */
-export function rosterStatus(lead = false): LiveStatus {
+export function rosterStatus(lead = false, desk = false): LiveStatus {
+  if (desk && !lead) return deskStatus(false, "", "看板实时状态不可用，无法判断在线状态");
   return { rank: lead ? RANK.lead : 22, group: lead ? "lead" : "rosterUnknown", tone: "none", label: "状态未知", needsHuman: false, duration: "",
     title: "看板实时状态不可用，无法判断有没有在干；Lead 备注只作参考" };
 }
@@ -167,7 +196,7 @@ export function noteFreshness(updatedAt: string | undefined, nowMs = Date.now())
 export function isLeadMember(m: Pick<TeamMember, "role" | "tmux" | "email" | "workdir" | "username">, self?: LeadPanelSelf) {
   return isTeamLead(m, self);
 }
-export { isTeamLead } from "./teamLead";
+export { isTeamDesk, isTeamLead } from "./teamLead";
 
 type Matchable = Pick<TeamMember, "host" | "workdir" | "email" | "tmux" | "currentTask">;
 /** Live data is used only while the board answers; an offline board falls back to the roster's hand-written state. */
@@ -179,12 +208,18 @@ export const liveSnapshot = (live: Pick<LiveSessions, "snapshot" | "offline"> | 
  * fallback. Within 「需要处理」, 「等 Lead」 and 「待验收」 the longest-waiting comes first; otherwise
  * roster order is kept.
  */
-export function rankMembers<M extends Matchable>(members: M[], snapshot: SessionsSnapshot | undefined, isLead: (m: M) => boolean = () => false) {
+export function rankMembers<M extends Matchable>(
+  members: M[],
+  snapshot: SessionsSnapshot | undefined,
+  isLead: (m: M) => boolean = () => false,
+  isDesk: (m: M) => boolean = (m) => isTeamDesk({ role: "role" in m && typeof m.role === "string" ? m.role : "", tmux: m.tmux }),
+) {
   return members
     .map((member, index) => {
       const lead = isLead(member);
+      const desk = !lead && isDesk(member);
       const session = snapshot ? matchSession(member, snapshot.sessions) : undefined;
-      const status: LiveStatus = snapshot ? liveStatus(session, snapshot.now, snapshot.ttlSeconds, lead) : rosterStatus(lead);
+      const status: LiveStatus = snapshot ? liveStatus(session, snapshot.now, snapshot.ttlSeconds, lead, desk) : rosterStatus(lead, desk);
       return { member, session, status, index };
     })
     .sort((a, b) => a.status.rank - b.status.rank

@@ -4,7 +4,10 @@ import {
   WORKER_GROUP,
   classifyTmuxSession,
   compareTmuxGroups,
+  deskProject,
   leadProject,
+  sessionTeamProject,
+  sortTmuxGroupSessions,
   workerProject,
 } from "../src/lib/tmuxGroups";
 
@@ -72,4 +75,30 @@ test("non-worker names stay ungrouped", () => {
 
 test("orders manual folders, then Leads before Workers, ungrouped last", () => {
   expect(["", WORKER_GROUP, "项目甲", LEAD_GROUP, "Alpha"].sort(compareTmuxGroups)).toEqual(["Alpha", "项目甲", LEAD_GROUP, WORKER_GROUP, ""]);
+});
+
+test("classifies *-desk sessions into Leads as '<project> 前台' and sorts them right after their project's Lead", () => {
+  expect(deskProject("dcollab-desk")).toBe("dcollab");
+  expect(classifyTmuxSession("dcollab-desk")).toEqual({ group: LEAD_GROUP, subgroup: "", display: "dcollab 前台" });
+  expect(classifyTmuxSession("smart-table-desk")).toEqual({ group: LEAD_GROUP, subgroup: "", display: "smart-table 前台" });
+  expect(classifyTmuxSession("dcollab-cw3-desk")).toEqual({ group: LEAD_GROUP, subgroup: "", display: "dcollab-cw3 前台" });
+  expect(classifyTmuxSession("dcollab-desk", "手动分组")).toEqual({ group: "手动分组", subgroup: "", display: "dcollab-desk" });
+
+  const sessions = [
+    { id: "$1", name: "dcollab-desk" },
+    { id: "$2", name: "smart-table-lead" },
+    { id: "$3", name: "dcollab-lead" },
+    { id: "$4", name: "dnotes-lead" },
+    { id: "$5", name: "orphan-desk" },
+    { id: "$6", name: "smart-table-desk" },
+  ];
+  expect(sortTmuxGroupSessions(LEAD_GROUP, sessions).map((s) => s.name)).toEqual([
+    "smart-table-lead",
+    "smart-table-desk",
+    "dcollab-lead",
+    "dcollab-desk",
+    "dnotes-lead",
+    "orphan-desk",
+  ]);
+  expect(sessionTeamProject({ tmux: { id: "$1", created: 1, name: "dcollab-desk" } }, { projects: ["dcollab"], snapshots: {} })).toBe("dcollab");
 });

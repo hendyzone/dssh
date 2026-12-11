@@ -1,6 +1,7 @@
-import { liveStatus, normalizeHost, type AgentSession, type LiveStatus } from "./agentSessions";
+import { DESK_OFFLINE_LABEL, DESK_ONLINE_LABEL, liveStatus, normalizeHost, type AgentSession, type LiveStatus } from "./agentSessions";
 import type { TeamAvatarStatus } from "./teamAvatar";
 import type { TeamLive } from "./teamService";
+import { isTeamDesk } from "./teamLead";
 import type { TeamMember } from "./teamMembers";
 import { ACTIVITY_VIEW, shownActivity } from "./memberActivity";
 
@@ -19,11 +20,11 @@ export function serviceMemberState(member: TeamMember, report: TeamLive | undefi
     ...(typeof report?.ctx_pct === "number" ? {contextPct: report.ctx_pct} : {}),
   };
 }
-export function serviceMemberStatus(member: TeamMember, report: TeamLive | undefined, fallback: AgentSession | undefined, now: number, lead: boolean): {session?: AgentSession; status: LiveStatus} {
+export function serviceMemberStatus(member: TeamMember, report: TeamLive | undefined, fallback: AgentSession | undefined, now: number, lead: boolean, desk = isTeamDesk(member)): {session?: AgentSession; status: LiveStatus} {
   const session = serviceMemberState(member, report, fallback);
-  return {session, status: liveStatus(session, now, 180, lead)};
+  return {session, status: liveStatus(session, now, 180, lead, desk)};
 }
-export function serviceMemberAvatar(member: TeamMember, report: TeamLive | undefined, fallback?: AgentSession, lead = false): TeamAvatarStatus {
+export function serviceMemberAvatar(member: TeamMember, report: TeamLive | undefined, fallback?: AgentSession, lead = false, desk = isTeamDesk(member)): TeamAvatarStatus {
   const session = serviceMemberState(member, report, fallback);
   const state = !session || session.stale || !session.hostOk ? "unknown" : session.state;
   const actState = report?.activity?.state ?? "";
@@ -32,7 +33,7 @@ export function serviceMemberAvatar(member: TeamMember, report: TeamLive | undef
     background_running:"working",background_queued:"working",
   };
   let mapped = fromActivity[actState];
-  if (lead && (actState === "background_running" || actState === "background_queued")) {
+  if ((lead || desk) && (actState === "background_running" || actState === "background_queued")) {
     mapped = "idle";
   }
   const activity = !session?.stale ? mapped : undefined;
@@ -40,8 +41,10 @@ export function serviceMemberAvatar(member: TeamMember, report: TeamLive | undef
     : state === "stuck" ? "error" : state === "waiting_input" || state === "input_pending" ? "blocked" : "unknown");
   const labels = {working:"工作中",idle:"空闲",error:"卡住",blocked:"等待处理",unknown:"待确认",done:"已完成"};
   // The activity (plan §3.4) drives the person when the service has one; otherwise the pane state.
-  const shown = activity && report?.activity ? shownActivity(report.activity, lead) : undefined;
-  const label = shown ? ACTIVITY_VIEW[shown].label : labels[avatar];
+  const shown = activity && report?.activity ? shownActivity(report.activity, lead || desk) : undefined;
+  const label = !lead && desk
+    ? (avatar === "unknown" ? DESK_OFFLINE_LABEL : DESK_ONLINE_LABEL)
+    : (shown ? ACTIVITY_VIEW[shown].label : labels[avatar]);
   return {state:avatar,source:"program",label:`${label}（${report?.match === "no_agent" ? "看板状态" : "团队服务"}）`};
 }
 

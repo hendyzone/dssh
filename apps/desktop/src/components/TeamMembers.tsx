@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Users } from "lucide-react";
 import { resolveWorktree, type CollaborationProfile, type CollaborationSession } from "../lib/collaboration";
 import { loadTeamMappings, matchingServers, memberConnection, memberKey, memberMappingKey, memberNoteFields, parseMember, TEAM_MAPPING_KEY, type MemberNoteField, type TeamMember } from "../lib/teamMembers";
+import { isTeamDesk, isTeamLead } from "../lib/teamLead";
 import { teamLeadPrompt } from "../lib/teamLeadPrompt";
 import type { ServerEntry } from "../types";
 import type { BoardSource } from "../lib/taskLookup";
@@ -144,8 +145,9 @@ export default function TeamMembers({ sessionId, profile, navigation, board, off
     return () => { generation.current++; pending.current = false; };
   }, [serviceIdentity]);
   const disabled = busy || !service.url || service.status.state !== "online";
-  // The list and empty state are about workers; the Lead has a compact entry.
-  const workers = members.filter(m=>!/^lead\b/i.test(m.role.trim()));
+  // The list and empty state are about workers; Lead and front-desk do not count as workers.
+  const self = { ...profile, username: navigation.server.username };
+  const workers = members.filter(m => !isTeamLead(m, self) && !isTeamDesk(m));
   const startAdd = (member?:TeamMember) => {setAdding(true);setEditing(member);setRole(member?.role??"");setSelected("");setError("");};
   // 「更新终端 / 添加成员」表单出现时把它带到视野里，并把焦点放到第一个输入控件。
   useEffect(()=>{

@@ -1,3 +1,7 @@
+import { deskProject, isDeskSession } from "./teamLead";
+
+export { deskProject, isDeskSession } from "./teamLead";
+
 export const WORKER_GROUP = "Workers";
 export const LEAD_GROUP = "Leads";
 
@@ -45,15 +49,71 @@ export function leadProject(name: string): string {
 }
 
 /**
- * Manual group wins; then `*-lead` / `lead-*` → Leads (shown as the project slug);
+ * Manual group wins; then `*-lead` / `lead-*` / `*-desk` → Leads (shown as the project slug or `<project> 前台`);
  * then worker tokens → Workers, split into project sub-folders.
  */
 export function classifyTmuxSession(name: string, manualGroup?: string): TmuxSessionGroup {
-  const group = manualGroup || (isLeadSession(name) ? LEAD_GROUP : isWorkerSession(name) ? WORKER_GROUP : "");
-  if (group === LEAD_GROUP && isLeadSession(name)) return { group, subgroup: "", display: leadProject(name) || name };
+  const group = manualGroup || (isLeadSession(name) || isDeskSession(name) ? LEAD_GROUP : isWorkerSession(name) ? WORKER_GROUP : "");
+  if (group === LEAD_GROUP) {
+    if (isLeadSession(name)) return { group, subgroup: "", display: leadProject(name) || name };
+    if (isDeskSession(name)) {
+      const project = deskProject(name);
+      return { group, subgroup: "", display: project ? `${project} 前台` : name };
+    }
+  }
   if (group !== WORKER_GROUP) return { group, subgroup: "", display: name };
   const subgroup = workerProject(name);
   return { group, subgroup, display: workerDisplayName(name, subgroup) };
+}
+
+export interface SortableTmuxSession {
+  id: string;
+  name: string;
+  order?: number;
+}
+
+const baseSessionOrder = (a: SortableTmuxSession, b: SortableTmuxSession) =>
+  (a.order ?? Number(a.id.slice(1))) - (b.order ?? Number(b.id.slice(1))) || Number(a.id.slice(1)) - Number(b.id.slice(1));
+
+/**
+ * Sort sessions inside one top-level tmux folder: keeps remote `order` / tmux id order,
+ * except inside `Leads` where `*-desk` sessions immediately follow their matching project's Lead.
+ */
+export function sortTmuxGroupSessions<T extends SortableTmuxSession>(group: string, sessions: readonly T[]): T[] {
+  const ordered = [...sessions].sort(baseSessionOrder);
+  if (group !== LEAD_GROUP) return ordered;
+  const desksByProject = new Map<string, T[]>();
+  const lastLeadIndex = new Map<string, number>();
+  ordered.forEach((session, index) => {
+    if (isLeadSession(session.name)) {
+      const project = leadProject(session.name).toLowerCase();
+      if (project) lastLeadIndex.set(project, index);
+    } else if (isDeskSession(session.name)) {
+      const project = deskProject(session.name).toLowerCase();
+      if (!project) return;
+      const list = desksByProject.get(project) ?? [];
+      list.push(session);
+      desksByProject.set(project, list);
+    }
+  });
+  const attached = new Set<T>();
+  for (const [project, desks] of desksByProject) {
+    if (lastLeadIndex.has(project)) for (const desk of desks) attached.add(desk);
+  }
+  if (!attached.size) return ordered;
+  const result: T[] = [];
+  ordered.forEach((session, index) => {
+    if (attached.has(session)) return;
+    result.push(session);
+    if (isLeadSession(session.name)) {
+      const project = leadProject(session.name).toLowerCase();
+      if (lastLeadIndex.get(project) === index) {
+        const desks = desksByProject.get(project);
+        if (desks) result.push(...desks);
+      }
+    }
+  });
+  return result;
 }
 
 /** Manual folders alphabetically, then Leads, then Workers, ungrouped last. */
@@ -116,8 +176,8 @@ function paneRosterMatches<M extends PaneRosterMember>(pane: ProjectPane | undef
 /** Strict shared identity mapping; UI selection/fallback belongs to the caller. */
 export function sessionTeamProject(pane: ProjectPane | undefined, service: PaneTeamService): string | undefined {
   if (!pane?.tmux) return;
-  if (isLeadSession(pane.tmux.name)) {
-    const project = leadProject(pane.tmux.name);
+  if (isLeadSession(pane.tmux.name) || isDeskSession(pane.tmux.name)) {
+    const project = isLeadSession(pane.tmux.name) ? leadProject(pane.tmux.name) : deskProject(pane.tmux.name);
     if (service.projects.includes(project) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(project)) return project;
   }
   const unique = [...new Set(paneRosterMatches(pane, service).map(match => match.project))];

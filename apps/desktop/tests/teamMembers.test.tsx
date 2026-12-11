@@ -336,6 +336,16 @@ it("shows the empty state when the roster only contains the Lead", async () => {
   expect(screen.getByText("把成员终端放在一起")).toBeTruthy();
 });
 
+it("does not count front-desk members as workers in empty state or title", async () => {
+  const lead = {...member, email:"lead@example.test", role:"Lead", tmux:{...member.tmux, name:"lead"}};
+  const desk = {...member, email:"demo-cw3desk-agy@example.invalid", role:"前台 · agy · x", tmux:{id:"$9", created:9, name:"demo-desk"}};
+  serviceRoster([lead, desk]);
+  render(<TeamMembers sessionId="ssh" profile={profile} navigation={{server,servers:[server],onOpen:vi.fn()}}/>);
+  await screen.findByRole("button", {name:"问前台"});
+  expect(screen.getByText("团队 · 0 人")).toBeTruthy();
+  expect(screen.getByText("把成员终端放在一起")).toBeTruthy();
+});
+
 it("counts only workers in the title and omits the Lead group", async () => {
   const lead = {...member, email:"lead@example.test", role:"Lead", tmux:{id:"$1", created:100, name:"lead"}};
   const idle = worker({email:"idle@example.test", role:"c", tmux:{...member.tmux, name:"worker-demo-c"}});

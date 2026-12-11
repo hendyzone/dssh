@@ -3,6 +3,7 @@ import {expect,it,vi} from "vitest";
 import TeamDynamics from "../src/components/TeamDynamics";
 import {parseAgentSessions,type LiveSessions,briefKey} from "../src/lib/agentSessions";
 import {teamPanelStatus,memberDoingTaskFromIndex} from "../src/lib/teamPanelStatus";
+import {findProjectDesk} from "../src/lib/teamLead";
 import {emptyProfile} from "../src/lib/collaboration";
 import type {TeamMember} from "../src/lib/teamMembers";
 import type {ServerEntry} from "../src/types";
@@ -82,4 +83,44 @@ it("T15 shows doing cards in child board projects as the parent roster member's 
  expect(screen.queryByText("工作中")).toBeNull();
  expect(screen.getByRole("button",{name:/T15/})).toBeTruthy();
  expect(memberDoingTaskFromIndex(parentWorker, live)).toEqual({ project: "dssh", code: "T15" });
+});
+
+it("T113 excludes front-desk members from waitLead/available and doing cards, and renders 问前台 on Lead",async()=>{
+ const desk:TeamMember={project:"demo",email:"demo-cw3desk-agy@example.invalid",role:"前台 · agy · x",host:server.host,port:22,username:"dev",workdir:"/repo-desk",tmux:{id:"$9",created:9,name:"demo-desk"}};
+ const live:LiveSessions={
+   snapshot:parseAgentSessions({sessions:[
+     {host:server.host,session:worker.tmux.name,box:"worker-a",project:"demo",state:"idle"},
+     {host:server.host,session:desk.tmux.name,box:"demo-cw3desk-agy",project:"demo",state:"idle",task_code:"T99",task_status:"doing",state_since:10},
+   ],now:2000,last_collected_at:1990,collector_offline:false}),
+   tasks:[{project:"demo",code:"T99",title:"不该计给前台的卡",status_key:"doing",assignee:"demo-cw3desk-agy",updated_at:""}],
+   taskProjects:["demo"],briefs:{},statusNames:{},offline:false,error:"",
+ };
+ expect(teamPanelStatus(desk,base,undefined,live)).toMatchObject({group:"lead",label:"前台 · 在线",needsHuman:false});
+ expect(teamPanelStatus(desk,base,undefined,live,false,{state:"offline"})).toMatchObject({group:"lead",label:"前台 · 离线",needsHuman:false});
+
+ const withoutDesk=props([lead,worker],live);
+ const view=render(<TeamDynamics {...withoutDesk}/>);
+ expect(screen.queryByRole("button",{name:"问前台"})).toBeNull();
+ expect(findProjectDesk([lead,worker],"demo")).toBeUndefined();
+
+ const otherProjectDesk={...desk,project:"other"};
+ expect(findProjectDesk([lead,worker,otherProjectDesk],"demo")).toBeUndefined();
+
+ const withDesk=props([lead,desk,worker],live);
+ withDesk.serviceLive={[lead.email]:{match:"exact",state:"idle",stale:false},[desk.email]:{match:"exact",state:"idle",stale:false},[worker.email]:{match:"exact",state:"idle",stale:false}};
+ view.rerender(<TeamDynamics {...withDesk}/>);
+ expect(screen.getByText("团队 · 1 人")).toBeTruthy();
+ expect(screen.getByRole("button",{name:"1 可派活"})).toBeTruthy();
+ expect(screen.getByRole("button",{name:"0 等 Lead"})).toBeTruthy();
+ const leadGroup=screen.getByRole("region",{name:"Lead成员"});
+ expect(within(leadGroup).getByText("demo-cw3desk-agy")).toBeTruthy();
+ expect(within(leadGroup).getByText("前台 · 在线")).toBeTruthy();
+ expect(screen.queryByRole("region",{name:"等 Lead成员"})).toBeNull();
+ expect(within(screen.getByRole("region",{name:"空闲·可派活成员"})).queryByText(/demo-cw3desk-agy/)).toBeNull();
+ expect(leadGroup.textContent).not.toContain("T99");
+ expect(leadGroup.textContent).not.toContain("无卡");
+
+ const ask=screen.getByRole("button",{name:"问前台"});
+ fireEvent.click(ask);
+ await waitFor(()=>expect(withDesk.navigation.onOpen).toHaveBeenCalledWith(desk,server));
 });

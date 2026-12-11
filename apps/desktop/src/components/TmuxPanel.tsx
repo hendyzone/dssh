@@ -17,7 +17,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import type { TmuxSession, TmuxSnapshot } from "../lib/tmux";
 import "./TmuxPanel.css";
 
-import { WORKER_GROUP, classifyTmuxSession, compareTmuxGroups, workerSubgroupKey } from "../lib/tmuxGroups";
+import { WORKER_GROUP, classifyTmuxSession, compareTmuxGroups, sortTmuxGroupSessions, workerSubgroupKey } from "../lib/tmuxGroups";
 
 const sessionGroup = (session: TmuxSession) => classifyTmuxSession(session.name, session.group).group;
 
@@ -58,8 +58,8 @@ export default function TmuxPanel({
     groups.get(group)!.push(session);
   }
   if (groups.size && !groups.has("")) groups.set("", []);
-  for (const sessions of groups.values()) {
-    sessions.sort((a, b) => (a.order ?? Number(a.id.slice(1))) - (b.order ?? Number(b.id.slice(1))) || Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  for (const [group, sessions] of groups) {
+    groups.set(group, sortTmuxGroupSessions(group, sessions));
   }
   const groupNames = [...groups.keys()].sort(compareTmuxGroups);
   // Workers are split into project sub-folders, each sorted by session name.
