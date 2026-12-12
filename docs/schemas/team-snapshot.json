@@ -553,6 +553,14 @@
         "project": {
           "$ref": "#/$defs/projectName"
         },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "board_project": {
+          "$ref": "#/$defs/projectName"
+        },
         "seq": {
           "type": "integer",
           "minimum": 0

@@ -224,6 +224,11 @@ in scope that has at least one event, plus (for a `lead` token) its bound projec
 `ai` and `live` are keyed by member key and contain entries only for current members.
 `machines` lists every machine that holds an agent token.
 
+Optional top-level snapshot fields (both HTTP `GET /projects/{p}/team` and WebSocket `snapshot`):
+
+- `display_name`: Human-readable project display name configured on the server (`project_titles`). When configured and non-empty (control characters stripped, trimmed, up to 128 runes), clients prefer `display_name` over `project` for UI titles; when unconfigured or blank, the server omits `display_name` and clients fall back to `project`.
+- `board_project`: Taskboard project slug mapped from `project` (`board_projects`, defaulting to `project`).
+
 ### 4.5 Revisions and preconditions
 
 - Every member carries `rev`: the project `seq` of the last write transaction that changed that
