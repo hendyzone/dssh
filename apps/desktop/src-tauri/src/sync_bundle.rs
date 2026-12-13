@@ -212,7 +212,8 @@ pub(super) fn collect_entries(app: &AppHandle) -> Result<Vec<Entry>, SyncError> 
         }
         let private_key = match record.key_path.as_deref().filter(|p| !p.is_empty()) {
             Some(path) => {
-                let bytes = fs::read(path)
+                let expanded_path = crate::ssh::expand_key_path(path);
+                let bytes = fs::read(&expanded_path)
                     .map_err(|_| error("有连接的私钥文件无法读取，已停止上传；请检查私钥路径"))?;
                 if bytes.len() > 128 * 1024 {
                     return Err(error("私钥文件超过 128 KB，请检查路径是否正确"));

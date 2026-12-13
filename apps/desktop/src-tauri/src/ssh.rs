@@ -346,6 +346,26 @@ fn resolve_secret_from_store(
     }
 }
 
+fn expand_key_path_with_home(raw: &str, home: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        if let Some(home) = home.filter(|v| !v.is_empty()) {
+            return std::path::PathBuf::from(home).join(rest);
+        }
+    }
+    std::path::PathBuf::from(trimmed)
+}
+
+pub(crate) fn expand_key_path(raw: &str) -> std::path::PathBuf {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()));
+    expand_key_path_with_home(raw, home.as_deref())
+}
+
 fn describe_key_source(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     if normalized.contains("/imported-keys/") || normalized.starts_with("imported-keys/") {
@@ -448,14 +468,15 @@ fn prepare_connect_auth(
                 .ok_or_else(|| {
                     SshError::Other("缺少私钥路径：请重新编辑连接或重新同步私钥".into())
                 })?;
-            if !Path::new(key_path).exists() {
+            let expanded_path = expand_key_path(key_path);
+            if !expanded_path.exists() {
                 return Err(SshError::Other(
                     "本机找不到私钥文件（升级或跨设备后文件不存在，请编辑连接重新导入或同步拉取）".into(),
                 ));
             }
             let resolved_passphrase =
                 resolve_secret_from_store(passphrase, server_id, "passphrase");
-            let key = load_secret_key(key_path, resolved_passphrase.as_deref())?;
+            let key = load_secret_key(&expanded_path, resolved_passphrase.as_deref())?;
             let fingerprint = key
                 .public_key()
                 .fingerprint(HashAlg::Sha256)
@@ -669,7 +690,8 @@ pub(crate) async fn diagnose_connection(params: &DiagnoseParams) -> DiagnoseRepo
                 },
                 Some(path) => {
                     let source = describe_key_source(path);
-                    if !Path::new(path).exists() {
+                    let expanded_path = expand_key_path(path);
+                    if !expanded_path.exists() {
                         DiagnoseStep {
                             key: "credentials".into(),
                             title: "本机凭据".into(),
@@ -686,7 +708,7 @@ pub(crate) async fn diagnose_connection(params: &DiagnoseParams) -> DiagnoseRepo
                             "passphrase",
                         );
                         let used_passphrase = passphrase.as_deref().is_some_and(|s| !s.is_empty());
-                        match load_secret_key(path, passphrase.as_deref()) {
+                        match load_secret_key(&expanded_path, passphrase.as_deref()) {
                             Ok(key) => {
                                 let alg = key.algorithm().to_string();
                                 let fp = key.public_key().fingerprint(HashAlg::Sha256).to_string();
@@ -1436,6 +1458,38 @@ mod diagnose_tests {
         assert!(classify_connect_error(&dns).contains("域名解析失败"));
 
         assert!(classify_connect_error(&russh::Error::Version).contains("SSH 握手失败"));
+    }
+
+    #[test]
+    fn expands_tilde_key_paths_against_home_and_keeps_regular_paths() {
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+            .expect("HOME or USERPROFILE must be set in test environment");
+        assert_eq!(
+            expand_key_path(" ~/keys/id_ed25519 "),
+            std::path::PathBuf::from(&home).join("keys/id_ed25519")
+        );
+        assert_eq!(
+            expand_key_path(r"~\keys\id_ed25519"),
+            std::path::PathBuf::from(&home).join(r"keys\id_ed25519")
+        );
+        assert_eq!(
+            expand_key_path("/opt/keys/id_ed25519"),
+            std::path::PathBuf::from("/opt/keys/id_ed25519")
+        );
+        assert_eq!(
+            expand_key_path("relative/id_ed25519"),
+            std::path::PathBuf::from("relative/id_ed25519")
+        );
+        assert_eq!(
+            expand_key_path_with_home("~/keys/id_ed25519", Some(std::ffi::OsStr::new("/example/home"))),
+            std::path::PathBuf::from("/example/home").join("keys/id_ed25519")
+        );
+        assert_eq!(
+            expand_key_path_with_home("~/keys/id_ed25519", None),
+            std::path::PathBuf::from("~/keys/id_ed25519")
+        );
     }
 
     #[tokio::test]

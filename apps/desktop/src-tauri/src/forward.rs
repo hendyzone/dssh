@@ -571,7 +571,8 @@ async fn run_remote(
                 tracing::warn!("remote forward is missing private key path");
                 return;
             };
-            let key = match load_secret_key(&path, passphrase.as_deref()) {
+            let expanded_path = crate::ssh::expand_key_path(&path);
+            let key = match load_secret_key(&expanded_path, passphrase.as_deref()) {
                 Ok(key) => key,
                 Err(error) => {
                     tracing::warn!("remote forward private key load failed: {error}");
