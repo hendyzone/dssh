@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, Pencil, Plus, Power, TerminalSquare, Trash2 } from "lucide-react";
+import { Activity, ArrowLeft, ChevronRight, Pencil, Plus, Power, TerminalSquare, Trash2 } from "lucide-react";
 import { confirmAction } from "../lib/confirm";
 import { defaultSettings, deleteServer, loadServers, loadSettings, upsertServer } from "../store";
 import {
@@ -12,6 +12,7 @@ import { applyTheme, getTheme } from "../themes";
 import type { ServerEntry, SessionInfo } from "../types";
 import type { TmuxSession } from "../lib/tmux";
 import ServerForm from "./ServerForm";
+import ConnectionDiagnosticsDialog from "./ConnectionDiagnosticsDialog";
 import MobileSync from "./MobileSync";
 import TerminalView from "./TerminalView";
 import TmuxPanel from "./TmuxPanel";
@@ -37,6 +38,8 @@ export default function MobileApp() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [diagnosingServer, setDiagnosingServer] = useState<ServerEntry | null>(null);
+  const [logsOpen, setLogsOpen] = useState(false);
   const deleting = useRef(false);
   const { check: checkForUpdate, banner: updateBanner } = useMobileUpdate();
   const pullStart = useRef<{ x: number; y: number }>();
@@ -192,6 +195,9 @@ export default function MobileApp() {
                       <span>{server.name}</span>
                       <ChevronRight size={16} aria-hidden="true" />
                     </button>
+                    <button type="button" aria-label={`诊断 ${server.name}`} onClick={() => setDiagnosingServer(server)}>
+                      <Activity size={16} aria-hidden="true" />
+                    </button>
                     <button type="button" aria-label={`编辑 ${server.name}`} onClick={() => setForm(server)}>
                       <Pencil size={16} aria-hidden="true" />
                     </button>
@@ -212,6 +218,9 @@ export default function MobileApp() {
               </select>
               <Button type="button" variant="outline" size="sm" onClick={() => changeFontSize(defaultFontSize)}>
                 恢复默认字号
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setLogsOpen(true)}>
+                诊断日志
               </Button>
             </div>
           </div>
@@ -256,6 +265,17 @@ export default function MobileApp() {
           initial={form === "new" ? undefined : form}
           onSubmit={submit}
           onCancel={() => setForm(null)}
+        />
+      )}
+      {diagnosingServer && (
+        <ConnectionDiagnosticsDialog
+          server={diagnosingServer}
+          onClose={() => setDiagnosingServer(null)}
+        />
+      )}
+      {logsOpen && (
+        <ConnectionDiagnosticsDialog
+          onClose={() => setLogsOpen(false)}
         />
       )}
     </main>

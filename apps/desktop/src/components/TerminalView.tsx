@@ -39,6 +39,7 @@ import { createTransfer, formatTransferSize, subscribeTransfers, transferPercent
 import { downloadCandidate, isRemoteFile, parentPath, type RemoteDownloadCandidate, type RemoteEntry } from "../lib/terminalDownload";
 import TerminalDownloadNotice, { type TerminalDownloadNotice as DownloadNotice } from "./TerminalDownloadNotice";
 import TerminalTaskLayer, { type TaskHover } from "./TerminalTaskLayer";
+import ConnectionDiagnosticsDialog from "./ConnectionDiagnosticsDialog";
 import TerminalContextMenu, {
   type TerminalMenuPosition,
 } from "./TerminalContextMenu";
@@ -409,13 +410,21 @@ export default function TerminalView({
       }
     })();
   };
+  const [initError, setInitError] = useState<string | null>(null);
+  const [lastConnectError, setLastConnectError] = useState<string | null>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [retrySeed, setRetrySeed] = useState(0);
+  const terminalInputEnabled = inputEnabled && !diagnosing;
   useEffect(() => {
-    if (!active || !inputEnabled) { setMenu(null); setDownload(null); }
-  }, [active, inputEnabled, mobile]);
+    if (!active || !terminalInputEnabled) { setMenu(null); setDownload(null); }
+  }, [active, terminalInputEnabled, mobile]);
+  useEffect(() => {
+    setDiagnosing(false);
+  }, [session]);
   const activeRef = useRef(active);
-  const inputEnabledRef = useRef(inputEnabled);
+  const inputEnabledRef = useRef(terminalInputEnabled);
   activeRef.current = active;
-  inputEnabledRef.current = inputEnabled;
+  inputEnabledRef.current = terminalInputEnabled;
   const onStateChangeRef = useRef(onStateChange);
   const onCwdChangeRef = useRef(onCwdChange);
   const reconnectRef = useRef<(() => void) | null>(null);
@@ -432,9 +441,9 @@ export default function TerminalView({
     const t = termRef.current;
     if (t) {
       // 非聚焦窗格的光标不闪烁，避免分屏时多个光标一起闪
-      t.options.cursorBlink = active && inputEnabled;
+      t.options.cursorBlink = active && terminalInputEnabled;
     }
-    if (!active || !inputEnabled) {
+    if (!active || !terminalInputEnabled) {
       const textarea = containerRef.current?.querySelector("textarea");
       if (textarea === document.activeElement) textarea?.blur();
       return;
@@ -445,7 +454,7 @@ export default function TerminalView({
       if (!mobile) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, inputEnabled]);
+  }, [active, terminalInputEnabled]);
 
   // 设置变更热更新（主题/字号/字体）。注意必须逐键赋值：
   // ghostty-web 的 options 是 Proxy，整体替换会绕过 change 处理不触发重绘
@@ -468,6 +477,8 @@ export default function TerminalView({
     let terminalWrites: Promise<unknown> = Promise.resolve();
     let lastCwd = session.restoreCwd;
     // session 变化时，先把外部状态点恢复为连接中。
+    setInitError(null);
+    setLastConnectError(null);
     setConnectionState("connecting");
     onStateChangeRef.current?.(session.id, "connecting");
     let connecting = false;
@@ -494,6 +505,10 @@ export default function TerminalView({
     let output: ReturnType<typeof createTerminalOutput> | null = null;
 
     const updateState = (next: ConnectionState) => {
+      if (next === "connected") {
+        setLastConnectError(null);
+        setInitError(null);
+      }
       if (connectionStateRef === next) return;
       connectionStateRef = next;
       setConnectionState(next);
@@ -512,6 +527,7 @@ export default function TerminalView({
     };
 
     (async () => {
+      try {
       await init(wasmUrl);
       if (disposed || !containerRef.current) return;
 
@@ -539,7 +555,6 @@ export default function TerminalView({
         },
       });
       term = t;
-      termRef.current = t;
       const fit = new FitAddon();
       fitRef.current = fit;
       t.loadAddon(fit);
@@ -555,6 +570,7 @@ export default function TerminalView({
         }
       };
       t.open(containerRef.current);
+      termRef.current = t;
       let linkGeneration = 0;
       {
         const root = containerRef.current;
@@ -854,6 +870,7 @@ export default function TerminalView({
         } catch (e) {
           connecting = false;
           if (disposed) return;
+          setLastConnectError(String(e));
           backendId = null;
           backendRef.current = null;
           onBackendReady(session.id, null);
@@ -993,6 +1010,7 @@ export default function TerminalView({
         } catch (e) {
           detachBackendListeners();
           if (backendId === newBackendId) {
+            setLastConnectError(String(e));
             backendId = null;
             backendRef.current = null;
             onBackendReady(session.id, null);
@@ -1021,6 +1039,24 @@ export default function TerminalView({
       };
 
       await connect();
+      } catch (e) {
+        if (disposed) return;
+        const msg = String(e);
+        setInitError(msg);
+        setLastConnectError(msg);
+        updateState("disconnected");
+        void invoke("desktop_report_error", {
+          message: `Terminal init failed: ${msg}`,
+          stack: e instanceof Error ? (e.stack ?? "") : "",
+        }).catch(() => {});
+        if (term) {
+          try {
+            term.write(`\x1b[31m✗ 终端初始化失败：${msg}\x1b[0m\r\n`);
+          } catch {
+            // Terminal failed before canvas mount; error alert block is rendered instead.
+          }
+        }
+      }
     })();
 
     const onWindowResize = () => fitRef.current?.fit();
@@ -1045,7 +1081,7 @@ export default function TerminalView({
     };
     // settings 有独立的热更新 effect，这里只需会话变化时重建
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, mobile]);
+  }, [session, mobile, retrySeed]);
 
   const isDisconnected = connectionState === "disconnected";
   const terminalView = (
@@ -1163,7 +1199,7 @@ export default function TerminalView({
               onOpenPage(menuPage, backendRef.current ?? "");
             } : undefined}
           download={download ? {pending: download.pending, onClick: () => startDownload(download)} : undefined}
-          canPaste={connectionState === "connected" && inputEnabled}
+          canPaste={connectionState === "connected" && terminalInputEnabled}
           onCopyTmux={() => {
             closeMenu();
             void copyText(true);
@@ -1229,35 +1265,81 @@ export default function TerminalView({
           </Button>
         </div>
       )}
+      {initError && !termRef.current && (
+        <div className="terminal-init-error" role="alert">
+          ✗ 终端初始化失败：{initError}
+        </div>
+      )}
       {connectionState === "connecting" && (
         <div className="terminal-connection-status" role="status">
           {mobile ? "正在连接…" : local ? "正在启动本地 shell…" : `正在连接 ${session.server.username}@${session.server.host}:${session.server.port}…`}
         </div>
       )}
       {isDisconnected && (
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          onClick={() => reconnectRef.current?.()}
+        <div
           style={{
             position: "absolute",
             left: "50%",
             bottom: "18px",
             transform: "translateX(-50%)",
             zIndex: 2,
-            padding: "7px 16px",
-            border: "1px solid #d8a31a",
-            borderRadius: "4px",
-            background: "rgba(45, 35, 10, 0.95)",
-            color: "#ffd866",
-            font: "inherit",
-            fontWeight: 600,
-            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexWrap: "wrap",
+            gap: "8px",
+            maxWidth: "calc(100% - 24px)",
           }}
         >
-          [已断开] 点此重连
-        </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => {
+              if (reconnectRef.current) reconnectRef.current();
+              else setRetrySeed((value) => value + 1);
+            }}
+            style={{
+              padding: "7px 16px",
+              border: "1px solid #d8a31a",
+              borderRadius: "4px",
+              background: "rgba(45, 35, 10, 0.95)",
+              color: "#ffd866",
+              font: "inherit",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            [已断开] 点此重连
+          </Button>
+          {!local && !detachedId && (
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={() => setDiagnosing(true)}
+              style={{
+                padding: "7px 14px",
+                border: "1px solid var(--ui-border)",
+                borderRadius: "4px",
+                background: "var(--ui-panelAlt)",
+                color: "var(--ui-fg)",
+                font: "inherit",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              诊断连接
+            </Button>
+          )}
+        </div>
+      )}
+      {diagnosing && !local && !detachedId && (
+        <ConnectionDiagnosticsDialog
+          server={session.server}
+          lastError={lastConnectError ?? undefined}
+          onClose={() => setDiagnosing(false)}
+        />
       )}
     </div>
   );
@@ -1267,7 +1349,7 @@ export default function TerminalView({
       {terminalView}
       <MobileTerminalKeys
         {...modifiers}
-        disabled={connectionState !== "connected" || !active || !inputEnabled}
+        disabled={connectionState !== "connected" || !active || !terminalInputEnabled}
         onKey={(key) => sendMobileKey.current?.(key)}
         onLock={() => updateModifiers("locked", modifierRef.current.alt)}
       />

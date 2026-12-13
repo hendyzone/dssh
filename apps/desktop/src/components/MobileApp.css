@@ -131,7 +131,8 @@ html[data-platform="android"] body {
 }
 
 .mobile-server-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 2px;
   padding-right: 4px;
@@ -194,9 +195,10 @@ html[data-platform="android"] body {
 
 .mobile-font-setting {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 8px 16px;
   background: var(--ui-panelAlt);
   border-top: 1px solid var(--ui-border);
@@ -213,6 +215,7 @@ html[data-platform="android"] body {
 
 .mobile-font-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

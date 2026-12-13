@@ -541,13 +541,15 @@ async fn run_remote(
         nodelay: true,
         ..Default::default()
     });
-    let mut handle = match russh::client::connect(
+    let mut handle = match crate::ssh::connect_client_with_timeout(
         config,
-        (ssh_host.as_str(), ssh_port),
+        &ssh_host,
+        ssh_port,
         RemoteHandler {
             local_host: rule.local_host.clone(),
             local_port: rule.local_port,
         },
+        crate::ssh::SSH_CONNECT_TIMEOUT,
     )
     .await
     {

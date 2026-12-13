@@ -36,6 +36,8 @@ jobs:
           echo "NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
       - run: npm ci
       - name: Build debug APK
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.internal.http.retry.maxRetries=5 -Dorg.gradle.internal.http.retry.initialBackoff=3000"
         run: npm run tauri -- android build --debug --apk --target aarch64 --ci
       - uses: actions/upload-artifact@v4
         with:

@@ -103,6 +103,66 @@ pub fn record(app: &tauri::AppHandle, kind: &str, message: &str, stack: &str) ->
     writeln!(file, "{entry}").map_err(|e| e.to_string())
 }
 
+fn truncate_tail_lines(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    if max_bytes == 0 {
+        return "";
+    }
+    let mut start = text.len() - max_bytes;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0 && text.as_bytes()[start - 1] != b'\n' {
+        if let Some(pos) = text[start..].find('\n') {
+            let aligned = start + pos + 1;
+            if aligned < text.len() {
+                return &text[aligned..];
+            }
+        }
+    }
+    &text[start..]
+}
+
+pub fn read_recent_from_dir(dir: &Path, max_bytes: usize) -> Result<String, String> {
+    let mut combined = String::new();
+    for name in ["desktop.previous.log", "desktop.log"] {
+        match fs::read_to_string(dir.join(name)) {
+            Ok(log) => {
+                if !combined.is_empty() && !combined.ends_with('\n') && !log.is_empty() {
+                    combined.push('\n');
+                }
+                combined.push_str(&log);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    if combined.trim().is_empty() {
+        return Ok("暂无诊断日志记录".to_string());
+    }
+    let header = format!(
+        "dssh v{} ({}/{}) diagnostics\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let body = truncate_tail_lines(&combined, max_bytes);
+    Ok(format!("{header}{body}"))
+}
+
+pub fn read_recent(app: &tauri::AppHandle, max_bytes: usize) -> Result<String, String> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    read_recent_from_dir(&dir, max_bytes)
+}
+
+#[tauri::command]
+pub fn diagnostics_read(app: tauri::AppHandle) -> Result<String, String> {
+    read_recent(&app, 32 * 1024)
+}
+
 fn export(app: &tauri::AppHandle, destination: &Path) -> Result<(), String> {
     let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
     let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -125,4 +185,79 @@ pub fn export_dialog(app: &tauri::AppHandle) {
         let message = match result { Ok(()) => "诊断日志已导出，可用于问题排查。".to_owned(), Err(error) => format!("导出失败：{error}") };
         handle.dialog().message(message).title("导出诊断日志").show(|_| {});
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "dssh-diag-test-{:032x}",
+                rand::random::<u128>()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn empty_directory_returns_no_records_message() {
+        let dir = TempDir::new();
+        assert_eq!(read_recent_from_dir(&dir.0, 32 * 1024).unwrap(), "暂无诊断日志记录");
+        fs::write(dir.0.join("desktop.log"), "   \n").unwrap();
+        assert_eq!(read_recent_from_dir(&dir.0, 32 * 1024).unwrap(), "暂无诊断日志记录");
+    }
+
+    #[test]
+    fn combines_previous_and_current_logs_with_metadata_header() {
+        let dir = TempDir::new();
+        fs::write(dir.0.join("desktop.previous.log"), "{\"kind\":\"startup\",\"message\":\"prev\"}\n").unwrap();
+        fs::write(dir.0.join("desktop.log"), "{\"kind\":\"ssh\",\"message\":\"curr\"}\n").unwrap();
+        let output = read_recent_from_dir(&dir.0, 32 * 1024).unwrap();
+        let expected_header = format!(
+            "dssh v{} ({}/{}) diagnostics\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        assert!(output.starts_with(&expected_header));
+        let prev_idx = output.find("\"prev\"").unwrap();
+        let curr_idx = output.find("\"curr\"").unwrap();
+        assert!(prev_idx < curr_idx);
+    }
+
+    #[test]
+    fn truncates_to_line_boundary_without_splitting_utf8() {
+        let dir = TempDir::new();
+        let line1 = "{\"msg\":\"第一条中文日志\"}\n";
+        let line2 = "{\"msg\":\"第二条中文日志\"}\n";
+        let line3 = "{\"msg\":\"第三条中文日志\"}\n";
+        let all = format!("{line1}{line2}{line3}");
+        fs::write(dir.0.join("desktop.log"), &all).unwrap();
+
+        // Pick a byte budget that lands mid-line and mid-UTF-8 character inside line2.
+        let max_bytes = line3.len() + 7;
+        let output = read_recent_from_dir(&dir.0, max_bytes).unwrap();
+        let body = output.split_once('\n').unwrap().1;
+        assert_eq!(body, line3);
+        assert!(body.len() <= max_bytes);
+
+        // When a single line exceeds max_bytes, UTF-8 boundary must still be respected.
+        let single_long = format!("前缀{}\n", "汉".repeat(20));
+        fs::write(dir.0.join("desktop.log"), &single_long).unwrap();
+        let long_out = read_recent_from_dir(&dir.0, 17).unwrap();
+        let long_body = long_out.split_once('\n').unwrap().1;
+        assert!(long_body.len() <= 17);
+        assert!(!long_body.is_empty());
+    }
 }

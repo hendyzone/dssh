@@ -234,6 +234,7 @@ pub fn run() {
             #[cfg(not(target_os = "android"))]
             commands::desktop_devtools,
             commands::desktop_report_error,
+            diagnostics::diagnostics_read,
             #[cfg(not(target_os = "android"))]
             commands::desktop_restart,
             #[cfg(not(target_os = "android"))]
@@ -245,6 +246,7 @@ pub fn run() {
             #[cfg(not(target_os = "android"))]
             vscode::vscode_open,
             ssh::ssh_connect,
+            ssh::ssh_diagnose,
             ssh::ssh_live_connections,
             ssh::ssh_start,
             tmux::tmux_snapshot,

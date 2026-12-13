@@ -922,6 +922,22 @@ body {
   pointer-events: none;
 }
 
+.terminal-init-error {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 45%, transparent);
+  border-radius: var(--radius-s);
+  background: var(--ui-panelAlt);
+  color: var(--ui-danger);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  z-index: 2;
+}
+
 .server-form-fields:disabled,
 .modal button:disabled {
   opacity: 0.6;

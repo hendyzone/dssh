@@ -4,12 +4,19 @@
 //!   远程主机 ←→ russh channel ←→ Tauri event `ssh://{session_id}/data|exit` ←→ 前端 ghostty-web
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use russh::keys::{load_secret_key, PrivateKeyWithHashAlg};
-use tauri::{AppHandle, Emitter, State, Manager};
+use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
+
+pub(crate) const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const SSH_AUTH_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// 服务器连接参数（与前端 ServerEntry 对应）
 #[derive(Debug, serde::Deserialize)]
@@ -263,6 +270,105 @@ async fn read_terminal_output(
     emit(TerminalOutputEvent::Exit(exit_code));
 }
 
+pub(crate) fn classify_io_error(io_err: &std::io::Error) -> String {
+    if io_err.kind() == ErrorKind::PermissionDenied || matches!(io_err.raw_os_error(), Some(1 | 13)) {
+        return format!(
+            "网络被本机系统拦截（权限拒绝）：请检查系统设置中 dssh 的 WLAN / 移动数据联网权限 ({io_err})"
+        );
+    }
+    if io_err.kind() == ErrorKind::ConnectionRefused {
+        return format!("目标拒绝连接：主机可达但端口未监听 SSH ({io_err})");
+    }
+    if io_err.kind() == ErrorKind::TimedOut {
+        return format!("网络连接超时：目标不可达或被防火墙/代理丢包 ({io_err})");
+    }
+    if matches!(io_err.raw_os_error(), Some(101 | 113)) {
+        return format!("网络或主机不可达：请检查当前网络或隧道/VPN 路由 ({io_err})");
+    }
+    let msg = io_err.to_string();
+    if msg.contains("failed to lookup address")
+        || msg.contains("Name or service not known")
+        || msg.contains("Temporary failure in name resolution")
+        || msg.contains("No address associated")
+        || msg.contains("nodename nor servname")
+    {
+        return format!("域名解析失败：无法解析主机地址 ({io_err})");
+    }
+    format!("网络连接失败: {io_err}")
+}
+
+pub(crate) fn classify_connect_error(err: &russh::Error) -> String {
+    match err {
+        russh::Error::IO(io_err) => classify_io_error(io_err),
+        other => format!(
+            "SSH 握手失败（TCP 已通但协议协商中断，可能非 SSH 端口或被代理拦截）: {other}"
+        ),
+    }
+}
+
+pub(crate) async fn connect_client_with_timeout<H>(
+    config: Arc<russh::client::Config>,
+    host: &str,
+    port: u16,
+    handler: H,
+    timeout: Duration,
+) -> Result<russh::client::Handle<H>, SshError>
+where
+    H: russh::client::Handler<Error = russh::Error> + Send + 'static,
+{
+    match tokio::time::timeout(timeout, russh::client::connect(config, (host, port), handler)).await {
+        Ok(Ok(handle)) => Ok(handle),
+        Ok(Err(err)) => Err(SshError::Other(classify_connect_error(&err))),
+        Err(_) => Err(SshError::Other(format!(
+            "连接超时（{}s 未完成 TCP/SSH 握手）：请检查地址端口、系统联网权限或代理/VPN 是否拦截了 SSH 端口",
+            timeout.as_secs()
+        ))),
+    }
+}
+
+fn format_auth_methods(methods: &russh::MethodSet) -> String {
+    let items: Vec<&str> = methods.iter().map(<&str>::from).collect();
+    if items.is_empty() {
+        "无（服务端未返回可用方式）".to_string()
+    } else {
+        items.join(", ")
+    }
+}
+
+fn resolve_secret_from_store(
+    explicit: &Option<String>,
+    server_id: Option<&str>,
+    kind: &str,
+) -> Option<String> {
+    match explicit {
+        Some(s) if !s.is_empty() => Some(s.clone()),
+        _ => server_id.and_then(|id| crate::servers::get_secret(id, kind)),
+    }
+}
+
+fn describe_key_source(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    if normalized.contains("/imported-keys/") || normalized.starts_with("imported-keys/") {
+        "应用导入私钥".to_string()
+    } else if normalized.contains("/sync-keys/") || normalized.starts_with("sync-keys/") {
+        "同步私钥".to_string()
+    } else if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
+        format!("私钥文件 {name}")
+    } else {
+        "本地私钥".to_string()
+    }
+}
+
+fn format_local_addr(addr: SocketAddr) -> String {
+    if let IpAddr::V4(v4) = addr.ip() {
+        let octets = v4.octets();
+        if octets[0] == 198 && (octets[1] == 18 || octets[1] == 19) {
+            return format!("{addr}（常见代理 TUN 虚拟网段）");
+        }
+    }
+    addr.to_string()
+}
+
 /// 建立 SSH 会话，返回 session_id；输出通过事件推送
 #[tauri::command]
 pub async fn ssh_connect(
@@ -271,17 +377,37 @@ pub async fn ssh_connect(
     state: State<'_, SshState>,
     params: ConnectParams,
 ) -> Result<String, SshError> {
-    tracing::info!(
-        "ssh_connect {}@{}:{} ({})",
-        params.username,
-        params.host,
-        params.port,
-        params.auth_method
+    let target_summary = format!(
+        "{}@{}:{} ({})",
+        params.username, params.host, params.port, params.auth_method
     );
+    tracing::info!("ssh_connect {target_summary}");
 
-    let handle = connect_handle(&params).await?;
+    let handle = match connect_handle(&params).await {
+        Ok(handle) => handle,
+        Err(err) => {
+            let _ = crate::diagnostics::record(
+                &app,
+                "ssh_connect_failed",
+                &format!("{target_summary} -> {err}"),
+                "",
+            );
+            return Err(err);
+        }
+    };
     let owner = window.label().to_string();
-    let id = open_terminal(app.clone(), state.clone(), params, handle, owner.clone()).await?;
+    let id = match open_terminal(app.clone(), state.clone(), params, handle, owner.clone()).await {
+        Ok(id) => id,
+        Err(err) => {
+            let _ = crate::diagnostics::record(
+                &app,
+                "ssh_connect_failed",
+                &format!("{target_summary} -> {err}"),
+                "",
+            );
+            return Err(err);
+        }
+    };
     #[cfg(not(target_os = "android"))]
     if let Err(error) = crate::tab_windows::register(&app, &owner, &id) {
         let _ = ssh_disconnect(app, state, id).await; return Err(SshError::Other(error));
@@ -289,8 +415,68 @@ pub async fn ssh_connect(
     Ok(id)
 }
 
+enum PreparedAuth {
+    Password {
+        password: String,
+        empty_pw: bool,
+    },
+    PublicKey {
+        key: Arc<russh::keys::PrivateKey>,
+        fingerprint: String,
+    },
+}
+
+fn prepare_connect_auth(
+    auth_method: &str,
+    secret: &Option<String>,
+    passphrase: &Option<String>,
+    server_id: Option<&str>,
+) -> Result<PreparedAuth, SshError> {
+    match auth_method {
+        "password" => {
+            let resolved_secret = resolve_secret_from_store(secret, server_id, "password");
+            let empty_pw = resolved_secret.as_deref().unwrap_or("").is_empty();
+            Ok(PreparedAuth::Password {
+                password: resolved_secret.unwrap_or_default(),
+                empty_pw,
+            })
+        }
+        "publicKey" => {
+            let key_path = secret
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    SshError::Other("缺少私钥路径：请重新编辑连接或重新同步私钥".into())
+                })?;
+            if !Path::new(key_path).exists() {
+                return Err(SshError::Other(
+                    "本机找不到私钥文件（升级或跨设备后文件不存在，请编辑连接重新导入或同步拉取）".into(),
+                ));
+            }
+            let resolved_passphrase =
+                resolve_secret_from_store(passphrase, server_id, "passphrase");
+            let key = load_secret_key(key_path, resolved_passphrase.as_deref())?;
+            let fingerprint = key
+                .public_key()
+                .fingerprint(HashAlg::Sha256)
+                .to_string();
+            Ok(PreparedAuth::PublicKey {
+                key: Arc::new(key),
+                fingerprint,
+            })
+        }
+        other => Err(SshError::Other(format!("不支持的认证方式: {other}"))),
+    }
+}
+
 /// Authenticate without opening a PTY or starting/attaching a shell.
 pub(crate) async fn connect_handle(params: &ConnectParams) -> Result<ClientHandle, SshError> {
+    let prepared = prepare_connect_auth(
+        &params.auth_method,
+        &params.secret,
+        &params.passphrase,
+        params.server_id.as_deref(),
+    )?;
 
     let config = Arc::new(russh::client::Config {
         // 不主动断连；每 15s 发 keepalive 防 NAT/防火墙断线
@@ -300,55 +486,758 @@ pub(crate) async fn connect_handle(params: &ConnectParams) -> Result<ClientHandl
         ..Default::default()
     });
 
-    let mut handle =
-        russh::client::connect(config, (params.host.as_str(), params.port), SshHandler)
+    let mut handle = connect_client_with_timeout(
+        config,
+        params.host.as_str(),
+        params.port,
+        SshHandler,
+        SSH_CONNECT_TIMEOUT,
+    )
+    .await?;
+
+    match prepared {
+        PreparedAuth::Password { password, empty_pw } => {
+            match tokio::time::timeout(
+                SSH_AUTH_TIMEOUT,
+                handle.authenticate_password(params.username.clone(), password),
+            )
             .await
-            .map_err(|e| SshError::Other(format!("连接失败（网络/超时）: {e}")))?;
-
-    // ---- 认证（secret/passphrase 为空且有关联服务器条目时，从 keyring 取） ----
-    let resolved_secret = match &params.secret {
-        Some(s) if !s.is_empty() => params.secret.clone(),
-        _ => params
-            .server_id
-            .as_deref()
-            .and_then(|id| crate::servers::get_secret(id, "password")),
-    };
-    let resolved_passphrase = match &params.passphrase {
-        Some(s) if !s.is_empty() => params.passphrase.clone(),
-        _ => params
-            .server_id
-            .as_deref()
-            .and_then(|id| crate::servers::get_secret(id, "passphrase")),
-    };
-
-    let auth_result = match params.auth_method.as_str() {
-        "password" => {
-            let password = resolved_secret.clone().unwrap_or_default();
-            handle
-                .authenticate_password(params.username.clone(), password)
-                .await
-                .map_err(SshError::from)?
+            {
+                Ok(Ok(russh::client::AuthResult::Success)) => {}
+                Ok(Ok(russh::client::AuthResult::Failure {
+                    remaining_methods, ..
+                })) => {
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, "auth failed", "en")
+                        .await;
+                    let allowed = format_auth_methods(&remaining_methods);
+                    let msg = if empty_pw {
+                        format!("密码认证被服务器拒绝（本机未读取到已保存密码；服务器允许方式: {allowed}）")
+                    } else {
+                        format!("密码认证被服务器拒绝（用户名或密码不正确；服务器允许方式: {allowed}）")
+                    };
+                    return Err(SshError::Other(msg));
+                }
+                Ok(Err(e)) => {
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, "auth error", "en")
+                        .await;
+                    return Err(SshError::from(e));
+                }
+                Err(_) => {
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, "auth timeout", "en")
+                        .await;
+                    return Err(SshError::Other("SSH 密码认证超时".into()));
+                }
+            }
         }
-        "publicKey" => {
-            let key_path = resolved_secret
-                .clone()
-                .ok_or_else(|| SshError::Other("缺少私钥路径".into()))?;
-            let key = load_secret_key(&key_path, resolved_passphrase.as_deref())?;
-            handle
-                .authenticate_publickey(
+        PreparedAuth::PublicKey { key, fingerprint } => {
+            match tokio::time::timeout(
+                SSH_AUTH_TIMEOUT,
+                handle.authenticate_publickey(
                     params.username.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key), None),
-                )
-                .await
-                .map_err(SshError::from)?
+                    PrivateKeyWithHashAlg::new(key, None),
+                ),
+            )
+            .await
+            {
+                Ok(Ok(russh::client::AuthResult::Success)) => {}
+                Ok(Ok(russh::client::AuthResult::Failure {
+                    remaining_methods, ..
+                })) => {
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, "auth failed", "en")
+                        .await;
+                    return Err(SshError::Other(format!(
+                        "私钥认证被服务器拒绝（本机公钥指纹: {fingerprint}；服务器允许方式: {}）",
+                        format_auth_methods(&remaining_methods)
+                    )));
+                }
+                Ok(Err(e)) => {
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, "auth error", "en")
+                        .await;
+                    return Err(SshError::from(e));
+                }
+                Err(_) => {
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, "auth timeout", "en")
+                        .await;
+                    return Err(SshError::Other("SSH 私钥认证超时".into()));
+                }
+            }
         }
-        other => return Err(SshError::Other(format!("不支持的认证方式: {other}"))),
-    };
-
-    if !auth_result.success() {
-        return Err(SshError::Other("认证失败：用户名或密码/密钥不正确".into()));
     }
+
     Ok(handle)
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseParams {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_method: String,
+    pub secret: Option<String>,
+    pub passphrase: Option<String>,
+    pub server_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseStep {
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    pub duration_ms: u64,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseReport {
+    pub target: String,
+    pub auth_method: String,
+    pub app_version: String,
+    pub os: String,
+    pub ok: bool,
+    pub summary: String,
+    pub steps: Vec<DiagnoseStep>,
+}
+
+struct DiagSshHandler {
+    server_key: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl russh::client::Handler for DiagSshHandler {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        key: &russh::keys::PublicKey,
+    ) -> Result<bool, Self::Error> {
+        let fp = key.fingerprint(HashAlg::Sha256).to_string();
+        let info = format!("{} {fp}", key.algorithm());
+        *self.server_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(info);
+        Ok(true)
+    }
+}
+
+fn summarize_report(steps: &[DiagnoseStep]) -> (bool, String) {
+    let ok = steps.iter().all(|s| s.status != "error")
+        && steps.last().is_some_and(|s| s.status == "ok");
+    if ok {
+        return (true, "连接各阶段检测通过，可正常建立 SSH 会话".to_string());
+    }
+    let failed: Vec<&DiagnoseStep> = steps.iter().filter(|s| s.status == "error").collect();
+    if failed.len() > 1 {
+        let titles: Vec<&str> = failed.iter().map(|s| s.title.as_str()).collect();
+        return (
+            false,
+            format!("{} 项检测失败（{}）", failed.len(), titles.join("、")),
+        );
+    }
+    if let Some(first) = failed.first() {
+        return (false, format!("卡在「{}」：{}", first.title, first.detail));
+    }
+    (false, "诊断未完成".to_string())
+}
+
+pub(crate) async fn diagnose_connection(params: &DiagnoseParams) -> DiagnoseReport {
+    let host = params.host.trim();
+    let username = params.username.trim();
+    let target = format!("{username}@{host}:{}", params.port);
+    let app_version = env!("CARGO_PKG_VERSION").to_string();
+    let os = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
+    let mut steps = Vec::with_capacity(4);
+
+    // Step 1: 本机凭据（即使失败也继续测 DNS 与 TCP，一次性暴露凭据和网络问题）
+    let step1_start = Instant::now();
+    let mut diag_auth: Option<PreparedAuth> = None;
+    let step1 = match params.auth_method.as_str() {
+        "publicKey" => {
+            let key_path = params.secret.as_deref().filter(|s| !s.trim().is_empty());
+            match key_path {
+                None => DiagnoseStep {
+                    key: "credentials".into(),
+                    title: "本机凭据".into(),
+                    status: "error".into(),
+                    duration_ms: step1_start.elapsed().as_millis() as u64,
+                    detail: "缺少私钥路径：请重新编辑连接或重新同步私钥".into(),
+                },
+                Some(path) => {
+                    let source = describe_key_source(path);
+                    if !Path::new(path).exists() {
+                        DiagnoseStep {
+                            key: "credentials".into(),
+                            title: "本机凭据".into(),
+                            status: "error".into(),
+                            duration_ms: step1_start.elapsed().as_millis() as u64,
+                            detail: format!(
+                                "本机找不到私钥文件（{source}，升级或跨设备后文件不存在，请编辑连接重新导入或同步拉取）"
+                            ),
+                        }
+                    } else {
+                        let passphrase = resolve_secret_from_store(
+                            &params.passphrase,
+                            params.server_id.as_deref(),
+                            "passphrase",
+                        );
+                        let used_passphrase = passphrase.as_deref().is_some_and(|s| !s.is_empty());
+                        match load_secret_key(path, passphrase.as_deref()) {
+                            Ok(key) => {
+                                let alg = key.algorithm().to_string();
+                                let fp = key.public_key().fingerprint(HashAlg::Sha256).to_string();
+                                diag_auth = Some(PreparedAuth::PublicKey {
+                                    key: Arc::new(key),
+                                    fingerprint: fp.clone(),
+                                });
+                                let pw_note = if used_passphrase {
+                                    "已使用私钥口令"
+                                } else {
+                                    "未使用私钥口令"
+                                };
+                                DiagnoseStep {
+                                    key: "credentials".into(),
+                                    title: "本机凭据".into(),
+                                    status: "ok".into(),
+                                    duration_ms: step1_start.elapsed().as_millis() as u64,
+                                    detail: format!(
+                                        "{source}，算法 {alg}，公钥指纹 {fp}（{pw_note}）"
+                                    ),
+                                }
+                            }
+                            Err(err) => DiagnoseStep {
+                                key: "credentials".into(),
+                                title: "本机凭据".into(),
+                                status: "error".into(),
+                                duration_ms: step1_start.elapsed().as_millis() as u64,
+                                detail: format!("{source} 解析失败：{err}"),
+                            },
+                        }
+                    }
+                }
+            }
+        }
+        "password" => {
+            let pw = resolve_secret_from_store(
+                &params.secret,
+                params.server_id.as_deref(),
+                "password",
+            );
+            let empty_pw = pw.as_deref().unwrap_or("").is_empty();
+            diag_auth = Some(PreparedAuth::Password {
+                password: pw.unwrap_or_default(),
+                empty_pw,
+            });
+            if empty_pw {
+                DiagnoseStep {
+                    key: "credentials".into(),
+                    title: "本机凭据".into(),
+                    status: "warn".into(),
+                    duration_ms: step1_start.elapsed().as_millis() as u64,
+                    detail: "本机未读取到已保存密码（未保存或安全存储为空），将以空密码尝试".into(),
+                }
+            } else {
+                DiagnoseStep {
+                    key: "credentials".into(),
+                    title: "本机凭据".into(),
+                    status: "ok".into(),
+                    duration_ms: step1_start.elapsed().as_millis() as u64,
+                    detail: "已从本机安全存储读取到已保存密码".into(),
+                }
+            }
+        }
+        other => DiagnoseStep {
+            key: "credentials".into(),
+            title: "本机凭据".into(),
+            status: "error".into(),
+            duration_ms: step1_start.elapsed().as_millis() as u64,
+            detail: format!("不支持的认证方式: {other}"),
+        },
+    };
+    let creds_failed = step1.status == "error";
+    steps.push(step1);
+
+    // Step 2: 地址解析
+    let step2_start = Instant::now();
+    let mut resolved_addrs: Vec<SocketAddr> = Vec::new();
+    let step2 = if host.is_empty() {
+        DiagnoseStep {
+            key: "dns".into(),
+            title: "地址解析".into(),
+            status: "error".into(),
+            duration_ms: step2_start.elapsed().as_millis() as u64,
+            detail: "主机地址为空，无法解析".into(),
+        }
+    } else {
+        match tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::net::lookup_host((host, params.port)),
+        )
+        .await
+        {
+            Ok(Ok(addrs)) => {
+                for addr in addrs {
+                    if !resolved_addrs.contains(&addr) {
+                        resolved_addrs.push(addr);
+                    }
+                }
+                if resolved_addrs.is_empty() {
+                    DiagnoseStep {
+                        key: "dns".into(),
+                        title: "地址解析".into(),
+                        status: "error".into(),
+                        duration_ms: step2_start.elapsed().as_millis() as u64,
+                        detail: "域名解析未返回可用地址".into(),
+                    }
+                } else {
+                    let preview: Vec<String> =
+                        resolved_addrs.iter().take(4).map(|a| a.to_string()).collect();
+                    let extra = if resolved_addrs.len() > 4 {
+                        format!(" 等共 {} 个地址", resolved_addrs.len())
+                    } else {
+                        String::new()
+                    };
+                    DiagnoseStep {
+                        key: "dns".into(),
+                        title: "地址解析".into(),
+                        status: "ok".into(),
+                        duration_ms: step2_start.elapsed().as_millis() as u64,
+                        detail: format!("解析结果：{}{}", preview.join(", "), extra),
+                    }
+                }
+            }
+            Ok(Err(io_err)) => DiagnoseStep {
+                key: "dns".into(),
+                title: "地址解析".into(),
+                status: "error".into(),
+                duration_ms: step2_start.elapsed().as_millis() as u64,
+                detail: classify_io_error(&io_err),
+            },
+            Err(_) => DiagnoseStep {
+                key: "dns".into(),
+                title: "地址解析".into(),
+                status: "error".into(),
+                duration_ms: step2_start.elapsed().as_millis() as u64,
+                detail: "地址解析超时（5s 内未收到 DNS 响应）".into(),
+            },
+        }
+    };
+    let dns_ok = step2.status == "ok";
+    steps.push(step2);
+
+    if !dns_ok {
+        steps.push(DiagnoseStep {
+            key: "tcp_banner".into(),
+            title: "TCP 与握手标识".into(),
+            status: "skipped".into(),
+            duration_ms: 0,
+            detail: "地址解析未通过，跳过 TCP 探测".into(),
+        });
+        steps.push(DiagnoseStep {
+            key: "ssh_auth".into(),
+            title: "SSH 认证与会话".into(),
+            status: "skipped".into(),
+            duration_ms: 0,
+            detail: "地址解析未通过，跳过 SSH 认证".into(),
+        });
+        let (ok, summary) = summarize_report(&steps);
+        return DiagnoseReport {
+            target,
+            auth_method: params.auth_method.clone(),
+            app_version,
+            os,
+            ok,
+            summary,
+            steps,
+        };
+    }
+
+    // Step 3: TCP 与握手标识
+    let step3_start = Instant::now();
+    let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let mut connected_stream = None;
+    let mut last_connect_err: Option<std::io::Error> = None;
+    let mut connect_timed_out = false;
+    for addr in &resolved_addrs {
+        let remaining = connect_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            connect_timed_out = true;
+            break;
+        }
+        match tokio::time::timeout(remaining, tokio::net::TcpStream::connect(*addr)).await {
+            Ok(Ok(stream)) => {
+                connected_stream = Some(stream);
+                break;
+            }
+            Ok(Err(err)) => {
+                last_connect_err = Some(err);
+            }
+            Err(_) => {
+                connect_timed_out = true;
+                break;
+            }
+        }
+    }
+
+    let step3 = match connected_stream {
+        None => {
+            let detail = if connect_timed_out {
+                "TCP 连接超时（6s 内未完成握手）：请检查地址端口、系统联网权限或防火墙/代理".to_string()
+            } else if let Some(err) = last_connect_err {
+                classify_io_error(&err)
+            } else {
+                "TCP 连接失败：无可用目标地址".to_string()
+            };
+            DiagnoseStep {
+                key: "tcp_banner".into(),
+                title: "TCP 与握手标识".into(),
+                status: "error".into(),
+                duration_ms: step3_start.elapsed().as_millis() as u64,
+                detail,
+            }
+        }
+        Some(mut stream) => {
+            let local_desc = stream
+                .local_addr()
+                .map(format_local_addr)
+                .unwrap_or_else(|_| "未知出口".to_string());
+            let peer_desc = stream
+                .peer_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_else(|_| target.clone());
+
+            let mut buf = Vec::with_capacity(256);
+            let mut tmp = [0u8; 256];
+            let read_deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+            let mut read_timed_out = false;
+            let mut read_error: Option<std::io::Error> = None;
+            while buf.len() < 256 {
+                let remaining = read_deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    read_timed_out = true;
+                    break;
+                }
+                let max_read = (256 - buf.len()).min(tmp.len());
+                match tokio::time::timeout(remaining, stream.read(&mut tmp[..max_read])).await {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(n)) => {
+                        buf.extend_from_slice(&tmp[..n]);
+                        if buf.contains(&b'\n') {
+                            break;
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        read_error = Some(err);
+                        break;
+                    }
+                    Err(_) => {
+                        read_timed_out = true;
+                        break;
+                    }
+                }
+            }
+            drop(stream);
+
+            if buf.is_empty() {
+                let detail = if let Some(err) = read_error {
+                    format!(
+                        "TCP 已连通（本地出口 {local_desc} → {peer_desc}），但读取握手数据失败：{}",
+                        classify_io_error(&err)
+                    )
+                } else if read_timed_out {
+                    format!(
+                        "TCP 已连通（本地出口 {local_desc} → {peer_desc}），但 4s 内未收到 SSH 握手标识（常见于代理 TUN 假连接或隧道无回包）"
+                    )
+                } else {
+                    format!(
+                        "TCP 已连通（本地出口 {local_desc} → {peer_desc}），但对端立即关闭连接且未发握手数据（0 字节 EOF：常见于代理拦截、隧道断流或服务端限流）"
+                    )
+                };
+                DiagnoseStep {
+                    key: "tcp_banner".into(),
+                    title: "TCP 与握手标识".into(),
+                    status: "error".into(),
+                    duration_ms: step3_start.elapsed().as_millis() as u64,
+                    detail,
+                }
+            } else {
+                let text = String::from_utf8_lossy(&buf);
+                if let Some(ssh_line) = text.lines().find(|line| line.contains("SSH-")) {
+                    let banner: String = ssh_line
+                        .chars()
+                        .filter(|c| c.is_ascii() && !c.is_ascii_control())
+                        .take(80)
+                        .collect();
+                    DiagnoseStep {
+                        key: "tcp_banner".into(),
+                        title: "TCP 与握手标识".into(),
+                        status: "ok".into(),
+                        duration_ms: step3_start.elapsed().as_millis() as u64,
+                        detail: format!(
+                            "TCP 已连通（本地出口 {local_desc} → {peer_desc}），服务端标识：{banner}"
+                        ),
+                    }
+                } else {
+                    let preview: String = text
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .take(60)
+                        .collect::<String>()
+                        .trim()
+                        .to_string();
+                    let preview = if preview.is_empty() {
+                        "<非可打印数据>".to_string()
+                    } else {
+                        preview
+                    };
+                    DiagnoseStep {
+                        key: "tcp_banner".into(),
+                        title: "TCP 与握手标识".into(),
+                        status: "error".into(),
+                        duration_ms: step3_start.elapsed().as_millis() as u64,
+                        detail: format!(
+                            "TCP 已连通（本地出口 {local_desc} → {peer_desc}），但对端返回非 SSH 响应：{preview}"
+                        ),
+                    }
+                }
+            }
+        }
+    };
+    let tcp_ok = step3.status == "ok";
+    steps.push(step3);
+
+    // Step 4: SSH 认证与会话
+    let step4 = if !tcp_ok || creds_failed {
+        let reason = match (!tcp_ok, creds_failed) {
+            (true, true) => "本机凭据与 TCP 握手检测未通过，跳过 SSH 认证",
+            (true, false) => "TCP 与握手标识未通过，跳过 SSH 认证",
+            (false, true) => "本机凭据校验未通过，跳过 SSH 认证",
+            (false, false) => unreachable!(),
+        };
+        DiagnoseStep {
+            key: "ssh_auth".into(),
+            title: "SSH 认证与会话".into(),
+            status: "skipped".into(),
+            duration_ms: 0,
+            detail: reason.into(),
+        }
+    } else {
+        let step4_start = Instant::now();
+        let server_key = Arc::new(std::sync::Mutex::new(None));
+        let config = Arc::new(russh::client::Config {
+            inactivity_timeout: Some(Duration::from_secs(10)),
+            nodelay: true,
+            ..Default::default()
+        });
+        match connect_client_with_timeout(
+            config,
+            host,
+            params.port,
+            DiagSshHandler {
+                server_key: server_key.clone(),
+            },
+            Duration::from_secs(8),
+        )
+        .await
+        {
+            Err(err) => DiagnoseStep {
+                key: "ssh_auth".into(),
+                title: "SSH 认证与会话".into(),
+                status: "error".into(),
+                duration_ms: step4_start.elapsed().as_millis() as u64,
+                detail: format!("SSH 握手建连失败：{err}"),
+            },
+            Ok(mut handle) => {
+                let host_fp = server_key
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                    .unwrap_or_else(|| "未知".to_string());
+                let (auth_res, empty_pw, key_fp) = match diag_auth.expect("prepared auth") {
+                    PreparedAuth::Password { password, empty_pw } => (
+                        tokio::time::timeout(
+                            Duration::from_secs(8),
+                            handle.authenticate_password(username.to_string(), password),
+                        )
+                        .await,
+                        empty_pw,
+                        None,
+                    ),
+                    PreparedAuth::PublicKey { key, fingerprint } => (
+                        tokio::time::timeout(
+                            Duration::from_secs(8),
+                            handle.authenticate_publickey(
+                                username.to_string(),
+                                PrivateKeyWithHashAlg::new(key, None),
+                            ),
+                        )
+                        .await,
+                        false,
+                        Some(fingerprint),
+                    ),
+                };
+
+                match auth_res {
+                    Ok(Ok(russh::client::AuthResult::Success)) => {
+                        let ch_res = tokio::time::timeout(
+                            Duration::from_secs(8),
+                            handle.channel_open_session(),
+                        )
+                        .await;
+                        match ch_res {
+                            Ok(Ok(channel)) => {
+                                let _ = channel.close().await;
+                                let _ = handle
+                                    .disconnect(
+                                        russh::Disconnect::ByApplication,
+                                        "dssh diagnose",
+                                        "en",
+                                    )
+                                    .await;
+                                DiagnoseStep {
+                                    key: "ssh_auth".into(),
+                                    title: "SSH 认证与会话".into(),
+                                    status: "ok".into(),
+                                    duration_ms: step4_start.elapsed().as_millis() as u64,
+                                    detail: format!(
+                                        "认证通过且会话通道可用（服务端主机公钥: {host_fp}）"
+                                    ),
+                                }
+                            }
+                            Ok(Err(err)) => {
+                                let _ = handle
+                                    .disconnect(
+                                        russh::Disconnect::ByApplication,
+                                        "dssh diagnose",
+                                        "en",
+                                    )
+                                    .await;
+                                DiagnoseStep {
+                                    key: "ssh_auth".into(),
+                                    title: "SSH 认证与会话".into(),
+                                    status: "error".into(),
+                                    duration_ms: step4_start.elapsed().as_millis() as u64,
+                                    detail: format!(
+                                        "认证通过但打开会话通道失败（服务端主机公钥: {host_fp}）：{err}"
+                                    ),
+                                }
+                            }
+                            Err(_) => {
+                                let _ = handle
+                                    .disconnect(
+                                        russh::Disconnect::ByApplication,
+                                        "dssh diagnose",
+                                        "en",
+                                    )
+                                    .await;
+                                DiagnoseStep {
+                                    key: "ssh_auth".into(),
+                                    title: "SSH 认证与会话".into(),
+                                    status: "error".into(),
+                                    duration_ms: step4_start.elapsed().as_millis() as u64,
+                                    detail: format!(
+                                        "认证通过但打开会话通道超时（服务端主机公钥: {host_fp}）"
+                                    ),
+                                }
+                            }
+                        }
+                    }
+                    Ok(Ok(russh::client::AuthResult::Failure {
+                        remaining_methods, ..
+                    })) => {
+                        let _ = handle
+                            .disconnect(russh::Disconnect::ByApplication, "dssh diagnose", "en")
+                            .await;
+                        let allowed = format_auth_methods(&remaining_methods);
+                        let detail = if params.auth_method == "password" {
+                            let password_disabled =
+                                !remaining_methods.contains(&russh::MethodKind::Password);
+                            let reason = if password_disabled {
+                                "服务端未开启密码登录"
+                            } else if empty_pw {
+                                "本机未读取到已保存密码"
+                            } else {
+                                "用户名或密码不正确"
+                            };
+                            format!(
+                                "密码认证被服务器拒绝（{reason}；服务端主机公钥: {host_fp}；服务器允许方式: {allowed}）"
+                            )
+                        } else {
+                            let fp_part = key_fp
+                                .as_deref()
+                                .map(|fp| format!("本机公钥指纹: {fp}；"))
+                                .unwrap_or_default();
+                            format!(
+                                "私钥认证被服务器拒绝（{fp_part}服务端主机公钥: {host_fp}；服务器允许方式: {allowed}）"
+                            )
+                        };
+                        DiagnoseStep {
+                            key: "ssh_auth".into(),
+                            title: "SSH 认证与会话".into(),
+                            status: "error".into(),
+                            duration_ms: step4_start.elapsed().as_millis() as u64,
+                            detail,
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        let _ = handle
+                            .disconnect(russh::Disconnect::ByApplication, "dssh diagnose", "en")
+                            .await;
+                        DiagnoseStep {
+                            key: "ssh_auth".into(),
+                            title: "SSH 认证与会话".into(),
+                            status: "error".into(),
+                            duration_ms: step4_start.elapsed().as_millis() as u64,
+                            detail: format!("SSH 认证异常（服务端主机公钥: {host_fp}）：{err}"),
+                        }
+                    }
+                    Err(_) => {
+                        let _ = handle
+                            .disconnect(russh::Disconnect::ByApplication, "dssh diagnose", "en")
+                            .await;
+                        DiagnoseStep {
+                            key: "ssh_auth".into(),
+                            title: "SSH 认证与会话".into(),
+                            status: "error".into(),
+                            duration_ms: step4_start.elapsed().as_millis() as u64,
+                            detail: format!("SSH 认证超时（8s 内未完成；服务端主机公钥: {host_fp}）"),
+                        }
+                    }
+                }
+            }
+        }
+    };
+    steps.push(step4);
+
+    let (ok, summary) = summarize_report(&steps);
+    DiagnoseReport {
+        target,
+        auth_method: params.auth_method.clone(),
+        app_version,
+        os,
+        ok,
+        summary,
+        steps,
+    }
+}
+
+#[tauri::command]
+pub async fn ssh_diagnose(app: AppHandle, params: DiagnoseParams) -> Result<DiagnoseReport, String> {
+    let report = diagnose_connection(&params).await;
+    let _ = crate::diagnostics::record(
+        &app,
+        "ssh_diagnose",
+        &format!(
+            "{} ({}) ok={} {}",
+            report.target, report.auth_method, report.ok, report.summary
+        ),
+        "",
+    );
+    Ok(report)
 }
 
 async fn open_terminal(app: AppHandle, state: State<'_, SshState>, params: ConnectParams, handle: ClientHandle, owner: String) -> Result<String, SshError> {
@@ -502,6 +1391,137 @@ fn uuid_v4() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("{:x}-{:x}", nanos, std::process::id())
+}
+
+#[cfg(test)]
+mod diagnose_tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    fn diag_params(port: u16, auth_method: &str, secret: Option<&str>) -> DiagnoseParams {
+        DiagnoseParams {
+            host: "127.0.0.1".into(),
+            port,
+            username: "tester".into(),
+            auth_method: auth_method.into(),
+            secret: secret.map(str::to_string),
+            passphrase: None,
+            server_id: None,
+        }
+    }
+
+    fn step<'a>(report: &'a DiagnoseReport, key: &str) -> &'a DiagnoseStep {
+        report
+            .steps
+            .iter()
+            .find(|s| s.key == key)
+            .unwrap_or_else(|| panic!("missing step {key}"))
+    }
+
+    #[test]
+    fn classifies_connect_errors_by_kind_and_message() {
+        let perm = russh::Error::IO(std::io::Error::new(ErrorKind::PermissionDenied, "denied"));
+        assert!(classify_connect_error(&perm).contains("权限拒绝"));
+
+        let refused = russh::Error::IO(std::io::Error::new(ErrorKind::ConnectionRefused, "refused"));
+        assert!(classify_connect_error(&refused).contains("目标拒绝连接"));
+
+        let timed_out = russh::Error::IO(std::io::Error::new(ErrorKind::TimedOut, "timeout"));
+        assert!(classify_connect_error(&timed_out).contains("网络连接超时"));
+
+        let dns = russh::Error::IO(std::io::Error::other(
+            "failed to lookup address information: Name or service not known",
+        ));
+        assert!(classify_connect_error(&dns).contains("域名解析失败"));
+
+        assert!(classify_connect_error(&russh::Error::Version).contains("SSH 握手失败"));
+    }
+
+    #[tokio::test]
+    async fn diagnose_reports_connection_refused_and_skips_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let report = diagnose_connection(&diag_params(port, "password", Some("pw"))).await;
+        assert!(!report.ok);
+        assert_eq!(step(&report, "dns").status, "ok");
+        assert_eq!(step(&report, "tcp_banner").status, "error");
+        assert_eq!(step(&report, "ssh_auth").status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn diagnose_detects_zero_byte_eof_from_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            drop(socket);
+        });
+
+        let report = diagnose_connection(&diag_params(port, "password", Some("pw"))).await;
+        server.await.unwrap();
+
+        assert!(!report.ok);
+        let tcp = step(&report, "tcp_banner");
+        assert_eq!(tcp.status, "error");
+        assert!(tcp.detail.contains("0 字节 EOF"), "detail={}", tcp.detail);
+        assert_eq!(step(&report, "ssh_auth").status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn diagnose_detects_non_ssh_banner_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"HTTP/1.1 400 Bad Request\r\n").await.unwrap();
+            let _ = socket.shutdown().await;
+        });
+
+        let report = diagnose_connection(&diag_params(port, "password", Some("pw"))).await;
+        server.await.unwrap();
+
+        assert!(!report.ok);
+        let tcp = step(&report, "tcp_banner");
+        assert_eq!(tcp.status, "error");
+        assert!(tcp.detail.contains("非 SSH 响应"), "detail={}", tcp.detail);
+        assert!(tcp.detail.contains("HTTP/1.1 400 Bad Request"), "detail={}", tcp.detail);
+        assert_eq!(step(&report, "ssh_auth").status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn diagnose_continues_network_probe_even_when_private_key_is_missing() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"SSH-2.0-OpenSSH_Test\r\n").await.unwrap();
+            let _ = done_rx.await;
+        });
+
+        let missing = std::env::temp_dir().join(format!(
+            "dssh-missing-key-{:032x}",
+            rand::random::<u128>()
+        ));
+        let report = diagnose_connection(&diag_params(
+            port,
+            "publicKey",
+            Some(&missing.to_string_lossy()),
+        ))
+        .await;
+        let _ = done_tx.send(());
+        server.await.unwrap();
+
+        assert!(!report.ok);
+        assert_eq!(step(&report, "credentials").status, "error");
+        let tcp = step(&report, "tcp_banner");
+        assert_eq!(tcp.status, "ok", "detail={}", tcp.detail);
+        assert!(tcp.detail.contains("SSH-2.0-OpenSSH_Test"), "detail={}", tcp.detail);
+        assert_eq!(step(&report, "ssh_auth").status, "skipped");
+    }
 }
 
 #[cfg(test)]
