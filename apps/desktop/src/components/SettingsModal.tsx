@@ -66,7 +66,7 @@ export default function SettingsModal({
 }: Props) {
   const [section, setSection] = useState<Section>("appearance");
   const flags = {
-    team: teamPluginEnabled ?? isPluginEnabled(settings, "team"),
+    team: teamPluginEnabled ?? settings.plugins?.team ?? true,
     quota: isPluginEnabled(settings, "quota"),
   };
   useEffect(() => {
