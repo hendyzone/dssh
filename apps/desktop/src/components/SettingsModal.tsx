@@ -12,6 +12,8 @@ import SyncPairingDialog, { type PairingCode } from "./SyncPairingDialog";
 import CollaborationSettings from "./CollaborationSettings";
 import UpdateSettingsSection from "./UpdateSettingsSection";
 import SidePanelSettings from "./SidePanelSettings";
+import PluginSettings from "./PluginSettings";
+import { enabledPanelIds, isPluginEnabled, setPluginEnabled } from "../lib/plugins";
 import { settingsLayout } from "../lib/sidePanelLayout";
 import type { UpdateOffer } from "../lib/appUpdater";
 import type { CollaborationSession } from "../lib/collaboration";
@@ -25,7 +27,10 @@ import type { AppSettings, SyncTestResult, ServerEntry } from "../types";
 import { isComposingKey } from "../lib/keyboard";
 import { useDialogFocus } from "../lib/useDialogFocus";
 
+type Section = "appearance" | "side" | "sync" | "plugins" | "team" | "update";
+
 interface Props {
+  teamPluginEnabled?: boolean;
   collaborationSessions?: CollaborationSession[];
   servers?: ServerEntry[];
   settings: AppSettings;
@@ -53,12 +58,20 @@ export default function SettingsModal({
   servers = [],
   collaborationSessions = [],
   settings,
+  teamPluginEnabled,
   onChange,
   onClose,
   onServersChanged,
   onUpdateFound,
 }: Props) {
-  const [section, setSection] = useState<"appearance" | "side" | "sync" | "team" | "update">("appearance");
+  const [section, setSection] = useState<Section>("appearance");
+  const flags = {
+    team: teamPluginEnabled ?? isPluginEnabled(settings, "team"),
+    quota: isPluginEnabled(settings, "quota"),
+  };
+  useEffect(() => {
+    if (!flags.team && section === "team") setSection("plugins");
+  }, [flags.team, section]);
   const [themeFilter, setThemeFilter] = useState("all");
   const [themeQuery, setThemeQuery] = useState("");
   const visibleThemes = THEMES.filter(
@@ -192,22 +205,27 @@ export default function SettingsModal({
         <h3 id="settings-title">设置</h3>
         <Tabs
           value={section}
-          onValueChange={(value) => setSection(value as "appearance" | "side" | "sync" | "team" | "update")}
+          onValueChange={(value) => setSection(value as Section)}
           className="settings-tabs"
         >
           <TabsList className="settings-nav" aria-label="设置分类">
             <TabsTrigger value="appearance">外观</TabsTrigger>
             <TabsTrigger value="side">侧栏</TabsTrigger>
             <TabsTrigger value="sync">同步</TabsTrigger>
-            <TabsTrigger value="team">团队</TabsTrigger>
+            <TabsTrigger value="plugins">插件</TabsTrigger>
+            {flags.team && <TabsTrigger value="team">团队</TabsTrigger>}
             {desktopFeatures && <TabsTrigger value="update">更新</TabsTrigger>}
           </TabsList>
           <div className="settings-scroll">
             <TabsContent value="side" className="settings-section">
-              <SidePanelSettings layout={settingsLayout(settings)}
+              <SidePanelSettings layout={settingsLayout(settings)} availablePanels={enabledPanelIds(flags)}
                 onChange={layout => onChange({...settings, panelLayout: layout})}/>
             </TabsContent>
-            <TabsContent value="team"><CollaborationSettings sessions={collaborationSessions}/></TabsContent>
+            <TabsContent value="plugins" className="settings-section">
+              <PluginSettings flags={flags} onChange={(id, enabled) => onChange(setPluginEnabled(settings, id, enabled))}
+                onConfigureTeam={() => setSection("team")}/>
+            </TabsContent>
+            {flags.team && <TabsContent value="team"><CollaborationSettings sessions={collaborationSessions}/></TabsContent>}
             {desktopFeatures && <TabsContent value="update" className="settings-section" hidden={section !== "update"} forceMount>
               <UpdateSettingsSection
                 onUpdateFound={(offer, linkOnly) => onUpdateFound?.(offer, linkOnly)}
@@ -374,14 +392,16 @@ export default function SettingsModal({
                 />
                 触摸板惯性过滤（松手后的低速滑行不再继续滚动）
               </label>
-              <label style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <input type="checkbox" aria-describedby="team-avatar-animation-help"
-                  style={{ width: 16, height: 16, padding: 0, margin: 0, flex: "none" }}
-                  checked={settings.teamAvatarAnimation !== false}
-                  onChange={e => onChange({...settings, teamAvatarAnimation: e.target.checked})}/>
-                房间像素动画
-              </label>
-              <p id="team-avatar-animation-help">关闭后房间保留静态状态小人；系统减少动态效果时自动静止。</p>
+              {flags.team && <>
+                <label style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <input type="checkbox" aria-describedby="team-avatar-animation-help"
+                    style={{ width: 16, height: 16, padding: 0, margin: 0, flex: "none" }}
+                    checked={settings.teamAvatarAnimation !== false}
+                    onChange={e => onChange({...settings, teamAvatarAnimation: e.target.checked})}/>
+                  房间像素动画
+                </label>
+                <p id="team-avatar-animation-help">关闭后房间保留静态状态小人；系统减少动态效果时自动静止。</p>
+              </>}
             </TabsContent>
             <TabsContent
               forceMount

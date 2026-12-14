@@ -12,9 +12,10 @@ import { teamLookupScope, type BoardSource, type ProjectReason, type TeamLookupS
 import { paneTeamProject } from "../lib/tmuxGroups";
 import { restoreTeamWindowOnce } from "../lib/teamWindowSync";
 
-export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange, navigation, onClose, taskLookup, onOpenTaskDetail, officeSnapshot, officeVisible = true, onPopOut, onRoomOpenChange, focusMember, onFocused, teamWindowHost}: {
+export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange, navigation, onClose, standaloneLookup = false, taskLookup, onOpenTaskDetail, officeSnapshot, officeVisible = true, onPopOut, onRoomOpenChange, focusMember, onFocused, teamWindowHost}: {
   onLookupScopeChange?: (paneId:string,scope?:TeamLookupScope)=>void;
   sessionId: string; pane: SessionInfo; profile?: CollaborationProfile; navigation: TeamNavigation; onClose: () => void;
+  standaloneLookup?: boolean;
   taskLookup?: { source?: BoardSource; inferred?: { project: string; reason: ProjectReason } };
   onOpenTaskDetail?: (project: string, code: string) => void;
   onRoomOpenChange?: (open: boolean) => void;
@@ -43,8 +44,11 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
   return <aside className="workspace-panel collaboration-panel">
     <header data-panel-drag-handle tabIndex={0}><strong>团队{project ? ` · ${project}` : ""}</strong><Button variant="ghost" size="icon-sm" aria-label="关闭团队" onClick={onClose}><IconClose/></Button></header>
     <div className="collaboration-content">
-      {taskLookup && lookupScope && onOpenTaskDetail && <TaskLookup source={taskLookup.source} inferred={taskLookup.inferred} teamScope={lookupScope} onOpenTaskDetail={onOpenTaskDetail}/>}
-      {!service.url ? <p role="status">请在协作设置中配置团队服务。</p> : !project ? <p role="status">请在团队服务设置中添加要订阅的项目。</p> : <>
+      {taskLookup?.source && (lookupScope || standaloneLookup) && onOpenTaskDetail && <TaskLookup source={taskLookup.source} inferred={taskLookup.inferred} teamScope={lookupScope} onOpenTaskDetail={onOpenTaskDetail}/>}
+      {!service.url ? (profile?.enabled && profile.membersEnabled ?
+        <TeamMembers sessionId={sessionId} profile={profile} navigation={navigation} board={taskLookup?.source}
+          onOpenTaskDetail={onOpenTaskDetail}/> :
+        !standaloneLookup && <p role="status">请在协作设置中配置团队服务。</p>) : !project ? <p role="status">请在团队服务设置中添加要订阅的项目。</p> : <>
         <label className="collaboration-field">团队项目<select value={project} onChange={event=>setSelected(old=>({...old,[pane.id]:event.target.value}))}>
           {service.projects.map(name=><option key={name} value={name}>{name}</option>)}
         </select></label>

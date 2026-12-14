@@ -825,3 +825,46 @@ async fn team_service_ai_snapshot_delta_read_and_cache_survive_restart() {
     assert_eq!(restored["ai"]["member-one"], next_ai);
     restarted.shutdown().await;
 }
+
+#[tokio::test]
+async fn team_service_disable_disconnects_persists_and_resumes() {
+    let directory = Directory::new();
+    let (listener, url) = listener().await;
+    let vault = Arc::new(MemoryVault::default());
+    let (service, _) = client(&directory, vault.clone(), timing(WAIT));
+    configure(&service, url, vec![PROJECT.to_owned()]).await;
+    let mut socket = accept(&listener).await;
+    receive(&mut socket).await;
+    assert_eq!(service.status()["state"], "online");
+
+    service.set_enabled(false).await.unwrap();
+    assert_eq!(service.status()["state"], "offline");
+    assert_eq!(
+        read_json(&directory.0.join("config.json")).unwrap()["enabled"],
+        false
+    );
+    timeout(WAIT, async {
+        while let Some(Ok(frame)) = socket.next().await {
+            if frame.is_close() {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Disabled service kept its connection open");
+    service.shutdown().await;
+
+    let (service, _) = client(&directory, vault, timing(WAIT));
+    assert_eq!(service.read().await.unwrap()["status"]["state"], "offline");
+    assert!(timeout(Duration::from_millis(100), listener.accept())
+        .await
+        .is_err());
+    service.set_enabled(true).await.unwrap();
+    let mut socket = accept(&listener).await;
+    assert_eq!(
+        receive(&mut socket).await,
+        json!({"type":"sub","projects":{(PROJECT):null}})
+    );
+    assert_eq!(service.status()["state"], "online");
+    service.shutdown().await;
+}

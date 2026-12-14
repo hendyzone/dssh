@@ -164,7 +164,7 @@ impl Actor {
             touched = true;
             atomic_json(
                 &config_path,
-                &json!({"endpoint":backup.endpoint,"projects":backup.projects}),
+                &json!({"endpoint":backup.endpoint,"projects":backup.projects,"enabled":self.enabled}),
             )
             .map_err(|_| sync_error())?;
             atomic_json(

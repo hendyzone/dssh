@@ -14,7 +14,7 @@ let publicationTail: Promise<void> = Promise.resolve();
 export function openOfficeWindow(): Promise<void> { return invoke("open_office_window"); }
 
 /** Content deduplication and one trailing update per 250ms, only while the popup exists. */
-export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = false) {
+export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = false, enabled = true) {
   const content = officeExists ? JSON.stringify(snapshot) : "";
   const latest = useRef({snapshot, content, officeExists});
   latest.current = {snapshot, content, officeExists};
@@ -23,7 +23,7 @@ export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = fals
   const cycle = useRef(0);
   const cancelTimer = useRef<(() => void) | undefined>();
   useEffect(() => {
-    if (!desktopFeatures) return;
+    if (!desktopFeatures || !enabled) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let off: (() => void) | undefined;
@@ -49,7 +49,7 @@ export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = fals
     }).catch(error => console.error("Office request listener failed", error));
     schedule();
     return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); off?.(); request.current = undefined; };
-  }, []);
+  }, [enabled]);
   useEffect(() => {
     if (!officeExists) { cycle.current++; lastSent.current = undefined; cancelTimer.current?.(); }
     request.current?.();
@@ -57,10 +57,10 @@ export function useOfficePublisher(snapshot: OfficeSnapshot, officeExists = fals
 }
 
 /** Presence is native lifecycle state, independent of the child React startup. */
-export function useOfficePresence() {
+export function useOfficePresence(enabled = true) {
   const [exists, setExists] = useState(false);
   useEffect(() => {
-    if (!desktopFeatures) return;
+    if (!desktopFeatures || !enabled) { setExists(false); return; }
     let disposed = false, received = false;
     let off: (() => void) | undefined;
     void listen<boolean>("office:presence", event => {
@@ -72,7 +72,7 @@ export function useOfficePresence() {
       if (!disposed && !received) setExists(initial);
     }).catch(error => console.error("Office presence unavailable", error));
     return () => { disposed = true; off?.(); };
-  }, []);
+  }, [enabled]);
   return exists;
 }
 
@@ -116,12 +116,12 @@ export function useOfficeSnapshot() {
 }
 
 /** Native minimize state complements WebView document visibility, without a polling clock. */
-export function useMainWindowVisibility() {
+export function useMainWindowVisibility(enabled = true) {
   const [visible, setVisible] = useState(false);
   const [documentHidden, setDocumentHidden] = useState(() => document.hidden);
   useEffect(() => { const changed = () => setDocumentHidden(document.hidden); document.addEventListener("visibilitychange", changed); return () => document.removeEventListener("visibilitychange", changed); }, []);
   useEffect(() => {
-    if (!desktopFeatures) return;
+    if (!desktopFeatures || !enabled) { setVisible(false); return; }
     let disposed = false, received = false;
     let off: (() => void) | undefined;
     void listen<boolean>("office:main-visibility", event => {
@@ -133,6 +133,6 @@ export function useMainWindowVisibility() {
       if (!disposed && !received) setVisible(initial);
     }).catch(error => console.error("Main window visibility unavailable", error));
     return () => { disposed = true; off?.(); };
-  }, []);
-  return (!desktopFeatures || visible) && !documentHidden;
+  }, [enabled]);
+  return enabled && (!desktopFeatures || visible) && !documentHidden;
 }

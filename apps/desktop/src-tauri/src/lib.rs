@@ -163,6 +163,7 @@ pub fn run() {
             team_service::team_service_subscribe,
             team_service::team_service_status,
             team_service::team_service_read,
+            team_service::team_service_set_enabled,
             team_service::sync_config::team_service_projects,
             team_service::rest::team_service_member_patch,
             team_service::rest::team_service_members_put,

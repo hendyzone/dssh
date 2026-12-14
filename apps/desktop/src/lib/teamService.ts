@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { parseMember, memberKey, type TeamMember } from './teamMembers';
@@ -89,6 +89,9 @@ function initialState(): TeamServiceState {
   return { url, projects, catalog: {state: "unknown", projects: []}, status: { state: 'offline', token_configured: false }, snapshots: {} };
 }
 let current = initialState();
+let pluginEnabled = true;
+let nativeEnabled: boolean | undefined;
+let transition: Promise<void> | undefined;
 const observers = new Set<() => void>();
 let unlisten: UnlistenFn[] = [];
 let starting: Promise<void> | undefined;
@@ -294,12 +297,14 @@ async function configurationRestored(value: unknown) {
   if (generation === identityGeneration) await loadCapabilities();
 }
 async function start() {
+  if (!pluginEnabled || transition || !observers.size) return;
   if (starting) return starting;
   const epoch = lifetime;
   const task = (async () => {
     const installed: UnlistenFn[] = [];
     try {
       for (const name of ['team://snapshot', 'team://delta', 'team://live', 'team://status', 'team://configuration']) {
+        if (epoch !== lifetime) break;
         installed.push(await listen(name, e => {
           if (epoch !== lifetime) return;
           if (name === 'team://configuration') void configurationRestored(e.payload);
@@ -319,18 +324,48 @@ async function start() {
   starting = task;
   return task;
 }
-function subscribe(observer: () => void) {
-  observers.add(observer);
-  void start();
-  return () => {
-    observers.delete(observer);
-    if (!observers.size) {
-      lifetime++; identityGeneration++;
-      unlisten.forEach(stop => stop()); unlisten = []; starting = undefined; pulling = undefined; pullAgain = false;
-    }
-  };
+function stop() {
+  lifetime++;
+  identityGeneration++;
+  unlisten.forEach(dispose => dispose());
+  unlisten = [];
+  starting = undefined;
+  pulling = undefined;
+  pullAgain = false;
+  configuring = false;
 }
-export function useTeamService(): TeamServiceState {
+
+function setEnabled(enabled: boolean, syncInitial: boolean) {
+  const wasStarted = Boolean(starting);
+  if (pluginEnabled !== enabled && !enabled) {
+    stop();
+    if (current.status.state !== "offline") applyStatus({ ...current.status, state: "offline" });
+  }
+  pluginEnabled = enabled;
+  // An implicit fresh-install disable only suppresses the frontend subscription.
+  // Persist explicit choices, or stop native activity if a subscriber already started it.
+  if (nativeEnabled === enabled || (nativeEnabled === undefined && !syncInitial && !wasStarted)) return;
+  nativeEnabled = enabled;
+  const send = () => invoke<void>("team_service_set_enabled", { enabled }).catch(() => {});
+  const pending = transition ? transition.then(send) : send();
+  transition = pending;
+  void pending.then(() => {
+    if (transition !== pending) return;
+    transition = undefined;
+    void start();
+  });
+}
+
+export function useTeamService(enabled?: boolean, syncInitial = true): TeamServiceState {
+  const subscribe = useCallback((observer: () => void) => {
+    if (enabled !== undefined) setEnabled(enabled, syncInitial);
+    observers.add(observer);
+    void start();
+    return () => {
+      observers.delete(observer);
+      if (!observers.size) stop();
+    };
+  }, [enabled, syncInitial]);
   return useSyncExternalStore(subscribe, () => current, () => current);
 }
 export async function configureTeamService(url: string, token: string, projects: string[]): Promise<void> {

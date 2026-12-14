@@ -1,0 +1,7 @@
+.plugin-settings { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.plugin-settings li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px;
+  border: 1px solid var(--ui-border); border-radius: 7px; background: var(--ui-panel); }
+.plugin-settings-description { display: grid; gap: 4px; flex: 1 1 180px; }
+.plugin-settings-description span, .plugin-settings-toggle { color: var(--ui-muted); font-size: 12px; }
+.plugin-settings-toggle { display: inline-flex; align-items: center; gap: 5px; }
+.plugin-settings-toggle[data-enabled="true"] { color: var(--ui-fg); font-weight: 600; }

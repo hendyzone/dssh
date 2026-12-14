@@ -19,8 +19,6 @@ import "./TmuxPanel.css";
 
 import { WORKER_GROUP, classifyTmuxSession, compareTmuxGroups, sortTmuxGroupSessions, workerSubgroupKey } from "../lib/tmuxGroups";
 
-const sessionGroup = (session: TmuxSession) => classifyTmuxSession(session.name, session.group).group;
-
 export default function TmuxPanel({
   sessionId,
   mobile = false,
@@ -28,12 +26,14 @@ export default function TmuxPanel({
   onClose,
   attachedId,
   reuseTabs = true,
+  teamGrouping = true,
   onReuseTabsChange,
 }: {
   sessionId: string;
   mobile?: boolean;
   onAttach: (session: TmuxSession, forceNew?: boolean) => void;
   reuseTabs?: boolean;
+  teamGrouping?: boolean;
   onReuseTabsChange?: (enabled: boolean) => void;
   onClose: () => void;
   attachedId?: string;
@@ -44,13 +44,15 @@ export default function TmuxPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(()=>new Set([WORKER_GROUP]));
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(()=>new Set(teamGrouping ? [WORKER_GROUP] : []));
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropGroup, setDropGroup] = useState<string | null>(null);
   const [swapId, setSwapId] = useState<string | null>(null);
   const drag = useRef<{ connectionId: string; session: TmuxSession; x: number; y: number; active: boolean } | null>(null);
   const suppressDragClick = useRef(false);
   const groupInputId = `tmux-groups-${sessionId}`;
+  const sessionGroup = (session: TmuxSession) => teamGrouping
+    ? classifyTmuxSession(session.name, session.group).group : session.group || "";
   const groups = new Map<string, TmuxSession[]>();
   for (const session of snapshot?.sessions ?? []) {
     const group = sessionGroup(session);
@@ -59,12 +61,12 @@ export default function TmuxPanel({
   }
   if (groups.size && !groups.has("")) groups.set("", []);
   for (const [group, sessions] of groups) {
-    groups.set(group, sortTmuxGroupSessions(group, sessions));
+    groups.set(group, sortTmuxGroupSessions(teamGrouping ? group : "", sessions));
   }
-  const groupNames = [...groups.keys()].sort(compareTmuxGroups);
+  const groupNames = [...groups.keys()].sort(teamGrouping ? compareTmuxGroups : (a, b) => a.localeCompare(b));
   // Workers are split into project sub-folders, each sorted by session name.
   const workerSubgroups = new Map<string, TmuxSession[]>();
-  for (const session of groups.get(WORKER_GROUP) ?? []) {
+  for (const session of (teamGrouping && groups.get(WORKER_GROUP)) || []) {
     const { subgroup } = classifyTmuxSession(session.name, session.group);
     if (!workerSubgroups.has(subgroup)) workerSubgroups.set(subgroup, []);
     workerSubgroups.get(subgroup)!.push(session);
@@ -201,9 +203,9 @@ export default function TmuxPanel({
     panes.find((p) => p.windowId === id)!,
   );
   const renderCard = (s: TmuxSession) => {
-    const { group: ownGroup, display } = classifyTmuxSession(s.name, s.group);
+    const display = teamGrouping ? classifyTmuxSession(s.name, s.group).display : s.name;
     // Workers sub-folders are sorted by name, so swapping positions there has no visible effect.
-    const swappable = ownGroup !== WORKER_GROUP;
+    const swappable = !teamGrouping || sessionGroup(s) !== WORKER_GROUP;
     return (
       <Button
         variant="ghost"
@@ -442,7 +444,7 @@ export default function TmuxPanel({
                 </Button>
                 {!collapsedGroups.has(group) && (
                   <div className="tmux-group-sessions">
-                    {group === WORKER_GROUP ? workerProjects.map((project) => {
+                    {teamGrouping && group === WORKER_GROUP ? workerProjects.map((project) => {
                       const sessions = workerSubgroups.get(project)!;
                       if (!project) return sessions.map(renderCard);
                       const key = workerSubgroupKey(project);

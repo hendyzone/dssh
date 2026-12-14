@@ -1,6 +1,7 @@
 import { desktopFeatures } from "./lib/platform";
 import AdventurePanel from "./components/AdventurePanel";
 import { useTeamService } from "./lib/teamService";
+import { enabledPanelIds, isPluginEnabled } from "./lib/plugins";
 import { AppDialog } from "./components/ui/app-dialog";
 import { PositionedMenu, MenuItem } from "./components/ui/positioned-menu";
 import { Button } from "./components/ui/button";
@@ -13,7 +14,7 @@ import ChangesPanel from "./components/ChangesPanel";
 import { focusTask, focusTmuxPane, taskLabels } from "./lib/taskStatus";
 import { useTmuxProgramStatus } from "./lib/tmuxProgramStatus";
 import IconRail from "./components/IconRail";
-import { placePanel, railPanels, settingsLayout, setPanelHidden, setPanelSide, type PanelId, type PanelSide } from "./lib/sidePanelLayout";
+import { panelsOnSide, placePanel, railPanels, settingsLayout, setPanelHidden, setPanelSide, type PanelId, type PanelSide } from "./lib/sidePanelLayout";
 import CollaborationPanel from "./components/CollaborationPanel";
 import TeamPanel from "./components/TeamPanel";
 import { useOfficeMail } from "./lib/useOfficeMail";
@@ -109,7 +110,19 @@ type ContextMenu = { tabId: string; x: number; y: number };
 
 export default function App() {
   const collaborationProfiles = useCollaboration();
-  const teamService = useTeamService();
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const explicitTeamPlugin = settings.plugins?.team;
+  const officeExists = useOfficePresence(explicitTeamPlugin !== false);
+  const preTeamEnabled = isPluginEnabled(settings, "team", { hasActiveTeamRuntime: officeExists });
+  const teamService = useTeamService(preTeamEnabled, typeof explicitTeamPlugin === "boolean" || preTeamEnabled);
+  const teamPluginEnabled = isPluginEnabled(settings, "team", {
+    hasActiveTeamRuntime: Boolean(teamService.url) || officeExists,
+  });
+  const quotaPluginEnabled = isPluginEnabled(settings, "quota");
+  const availablePanels = useMemo(
+    () => enabledPanelIds({ team: teamPluginEnabled, quota: quotaPluginEnabled }),
+    [teamPluginEnabled, quotaPluginEnabled],
+  );
   const serviceTeamsEnabled = !!teamService.url && teamService.projects.length > 0;
   const appUpdate = useAppUpdate();
   useEffect(() => {
@@ -351,7 +364,6 @@ export default function App() {
   const [deleteError, setDeleteError] = useState("");
   const [newServerGroup, setNewServerGroup] = useState<string>();
   const [showSettings, setShowSettings] = useState(false);
-  const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
@@ -414,7 +426,6 @@ export default function App() {
   // Left and right rails share one layout: side, order and visibility per panel.
   const panelLayout = useMemo(() => settingsLayout(settings), [settings.panelLayout]);
   const updateLayout = (next: typeof panelLayout) => updateSettings({...settings, panelLayout: next});
-  const movePanel = (id: PanelId, side: PanelSide, index: number) => updateLayout(placePanel(panelLayout, id, side, index));
   const movePanelToSide = (id: PanelId, side: PanelSide) => {
     if (panelLayout[id].side !== side) updateLayout(placePanel(panelLayout, id, side, 9999));
   };
@@ -454,28 +465,29 @@ export default function App() {
     if(desktopFeatures && workspaceReady)try{saveDetachedPreviews(detached.entries);}catch(error){setWorkspaceError(String(error));}
   },[workspaceReady,detached.entries]);
   const collaborationPane=tabs.find(t=>t.id===activeTabId)?.panes[tabs.find(t=>t.id===activeTabId)?.activePane??0];
-  const activeCollaboration=useActiveCollaboration(collaborationProfiles,collaborationPane,backendIds[collaborationPane?.id??""],paneCwds[collaborationPane?.id??""]);
+  const activeCollaboration=useActiveCollaboration(collaborationProfiles,collaborationPane,backendIds[collaborationPane?.id??""],paneCwds[collaborationPane?.id??""],teamPluginEnabled);
   const lookupSettings = useLookupSettings();
   const [activeTeamLookup, setActiveTeamLookup] = useState<{paneId:string;scope:TeamLookupScope}>();
   const onLookupScopeChange = useCallback((paneId:string,scope?:TeamLookupScope) => {
     setActiveTeamLookup(current => scope ? (current?.paneId===paneId && current.scope.key===scope.key ? current : {paneId,scope})
       : current?.paneId===paneId ? undefined : current);
   },[]);
-  const officeMainVisible = useMainWindowVisibility();
-  const officeExists = useOfficePresence();
+  const officeMainVisible = useMainWindowVisibility(teamPluginEnabled);
   const [inlineRoomOpen, setInlineRoomOpen] = useState(false);
   const officeMailDirectory = useRef<OfficeMailDirectory>(new Map());
   const officeSessions = tabs.flatMap(tab=>tab.panes.map(pane=>({pane,backendId:backendIds[pane.id]??""})));
   const officeRoomSnapshot = useTeamOffice({profiles:collaborationProfiles, servers,
     sessions:officeSessions,
     programSnapshots:tmuxProgramSnapshots, lookupSettings, themeId:settings.themeId,
-    animationEnabled:settings.teamAvatarAnimation !== false, enabled:(inlineRoomOpen || officeExists) && officeMainVisible, officeExists, mailDirectoryRef:officeMailDirectory});
-  const officeMail = useOfficeMail({profiles:collaborationProfiles,servers,sessions:officeSessions,enabled:(inlineRoomOpen || officeExists) && officeMainVisible,directory:officeMailDirectory});
+    animationEnabled:settings.teamAvatarAnimation !== false, enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible, officeExists:teamPluginEnabled && officeExists, mailDirectoryRef:officeMailDirectory});
+  const officeMail = useOfficeMail({profiles:collaborationProfiles,servers,sessions:officeSessions,enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible,directory:officeMailDirectory});
   const activeOfficeProject = officeActiveProject(collaborationPane, teamService);
   const officeSnapshot = useMemo(()=>({...officeRoomSnapshot,mail:officeMail,activeProject:activeOfficeProject}),[officeRoomSnapshot,officeMail,activeOfficeProject]);
-  useOfficePublisher(officeSnapshot, officeExists);
+  useOfficePublisher(officeSnapshot, teamPluginEnabled && officeExists, teamPluginEnabled);
+  const statusBoard = teamPluginEnabled ? boardSource(lookupSettings) : undefined;
+  const hasTaskboardConfigured = Boolean(statusBoard);
   const paneTaskContext = (pane: SessionInfo) => ({
-    source: boardSource(lookupSettings),
+    source: statusBoard,
     inferred: inferProject(lookupSettings,pane,teamService,
       activeTeamLookup?.paneId===pane.id && collaborationPane?.id===pane.id && ["team","collaboration"].includes(sidePanels[activeTabId??""]??"") ? activeTeamLookup.scope : undefined),
   });
@@ -490,11 +502,22 @@ export default function App() {
     );
   }, []);
   const [teamFocus, setTeamFocus] = useState<{paneId: string; project: string; key: string; seq: number}>();
-  const statusBoard = boardSource(lookupSettings);
+  useEffect(() => {
+    setSidePanels(previous => {
+      const entries = Object.entries(previous);
+      if (!entries.some(([, panel]) => panel && !availablePanels.has(panel))) return previous;
+      return Object.fromEntries(entries.filter(([, panel]) => !panel || availablePanels.has(panel)));
+    });
+    if (!teamPluginEnabled) {
+      setInlineRoomOpen(false);
+      setStatusTask(null);
+      setTeamFocus(undefined);
+    }
+  }, [availablePanels, teamPluginEnabled]);
   const paneTaskLinks = (pane: SessionInfo) => {
-    if (!lookupSettings.terminalLinks) return undefined;
-    const { source, inferred } = paneTaskContext(pane);
-    return source && inferred ? { source, project: inferred.project } : undefined;
+    if (!statusBoard || !lookupSettings.terminalLinks) return undefined;
+    const { inferred } = paneTaskContext(pane);
+    return inferred ? { source: statusBoard, project: inferred.project } : undefined;
   };
   const setPaneCwd = useCallback((paneId: string, cwd: string) => {
     setPaneCwds((prev) =>
@@ -1080,22 +1103,36 @@ export default function App() {
   const railTab = tabs.find(tab => tab.id === activeTabId);
   const railLocal = railTab ? isLocalShell(railTab.panes[railTab.activePane].server) : false;
   const railPanel = sidePanels[activeTabId ?? ""] ?? null;
-  const railTeamAvailable = serviceTeamsEnabled || (!railLocal && !!railTab?.panes[railTab.activePane]?.tmux);
+  const railTeamAvailable = serviceTeamsEnabled || hasTaskboardConfigured ||
+    Boolean(activeCollaboration?.enabled && activeCollaboration.membersEnabled);
+  const railAdventureAvailable = serviceTeamsEnabled || officeExists;
   const railCollaborationAvailable = !!activeCollaboration?.enabled &&
     (activeCollaboration.taskboardEnabled || activeCollaboration.mailEnabled);
   const railAvailable = (id: PanelId) => {
+    if (!availablePanels.has(id)) return false;
     if (id === "connections") return true;
     if (!railTab) return false;
     if (railLocal && !["tmux", "tasks", "collaboration", "team", "adventure"].includes(id)) return false;
-    if ((id === "team" || id === "adventure") && !railTeamAvailable) return false;
+    if (id === "team") return railTeamAvailable;
+    if (id === "adventure") return railAdventureAvailable;
+    if (id === "quota") return !railLocal && paneStates[railTab.panes[railTab.activePane].id] === "connected";
     if (id === "collaboration" && !railCollaborationAvailable) return false;
     return true;
   };
   const railActiveOn = (side: PanelSide) => connectionsOpen && panelLayout.connections.side === side
     ? "connections"
     : railPanel && panelLayout[railPanel]?.side === side ? railPanel : null;
+  const railItems = (side: PanelSide) => railPanels(panelLayout, side).filter(item => railAvailable(item.id));
+  const movePanel = (id: PanelId, side: PanelSide, index: number) => {
+    const items = railItems(side).filter(item => item.id !== id);
+    const ordered = panelsOnSide(panelLayout, side).filter(item => item.id !== id);
+    const next = items[index];
+    const previous = items[index - 1];
+    const position = next ? ordered.indexOf(next) : previous ? ordered.indexOf(previous) + 1 : ordered.length;
+    updateLayout(placePanel(panelLayout, id, side, position));
+  };
   const rail = (side: PanelSide) => <IconRail side={side}
-    items={railPanels(panelLayout, side).filter(item => railAvailable(item.id))}
+    items={railItems(side)}
     active={railActiveOn(side)}
     onSelect={id => { if (id === "connections") { setConnectionsOpen(open => !open); return; } if (activeTabId) togglePanel(activeTabId, id); }}
     onMove={movePanel}/>;
@@ -1222,7 +1259,9 @@ export default function App() {
           tabs.filter(t=>!hiddenTab(detached.entries,t.id)).map((t) => {
             const local = isLocalShell(t.panes[t.activePane].server);
             const requestedPanel = sidePanels[t.id] ?? null;
-            const panel = local && !["tmux", "tasks", "collaboration", "team", "adventure"].includes(requestedPanel ?? "") ? null : requestedPanel;
+            const panel = requestedPanel && availablePanels.has(requestedPanel) &&
+              (!local || ["tmux", "tasks", "collaboration", "team", "adventure"].includes(requestedPanel))
+              ? requestedPanel : null;
             const activePaneBackend =
               backendIds[t.panes[t.activePane]?.id ?? ""] ?? null;
             const collaboration = t.id === activeTabId ? activeCollaboration : undefined;
@@ -1309,13 +1348,13 @@ export default function App() {
                       />
                     </PanelDock>
                   )}
-                  {panel === "adventure" && t.id === activeTabId && <PanelDock kind="adventure" side={panelLayout.adventure.side} onSideChange={next => movePanelToSide("adventure", next)}>
+                  {panel === "adventure" && railAdventureAvailable && t.id === activeTabId && <PanelDock kind="adventure" side={panelLayout.adventure.side} onSideChange={next => movePanelToSide("adventure", next)}>
                     <AdventurePanel service={teamService} servers={servers} sessions={officeSessions}
                       onOpen={(member, server) => openTeamMember(member, server, t.groupId)}
                       onClose={() => togglePanel(t.id, null)}/>
                   </PanelDock>}
-                  {panel === "team" && t.id === activeTabId && (serviceTeamsEnabled || t.panes[t.activePane]?.tmux) && <PanelDock kind="team" side={panelLayout.team.side} onSideChange={next => movePanelToSide("team", next)}>
-                    <TeamPanel onLookupScopeChange={onLookupScopeChange} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={desktopFeatures ? openOfficeWindow : undefined} teamWindowHost={desktopFeatures} key={`${t.panes[t.activePane].id}:${activePaneBackend}`} sessionId={activePaneBackend ?? ""} pane={t.panes[t.activePane]} profile={collaboration}
+                  {panel === "team" && t.id === activeTabId && railTeamAvailable && <PanelDock kind="team" side={panelLayout.team.side} onSideChange={next => movePanelToSide("team", next)}>
+                    <TeamPanel standaloneLookup={!teamService.url && hasTaskboardConfigured} onLookupScopeChange={onLookupScopeChange} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={desktopFeatures ? openOfficeWindow : undefined} teamWindowHost={desktopFeatures} key={`${t.panes[t.activePane].id}:${activePaneBackend}`} sessionId={activePaneBackend ?? ""} pane={t.panes[t.activePane]} profile={collaboration}
                       focusMember={teamFocus?.paneId === t.panes[t.activePane].id ? teamFocus : undefined} onFocused={() => setTeamFocus(undefined)} taskLookup={paneTaskContext(t.panes[t.activePane])} onOpenTaskDetail={(project, code) => toggleTaskDetail(t.id, project, code)} onClose={()=>togglePanel(t.id,null)} navigation={{server:t.panes[t.activePane].server, servers, sessions:officeSessions, onOpen:(member, server)=>openTeamMember(member, server, t.groupId)}}/>
                   </PanelDock>}
                   {panel === "collaboration" && collaboration?.enabled && t.id === activeTabId && (
@@ -1353,6 +1392,7 @@ export default function App() {
                         key={activePaneBackend ?? "disconnected"}
                         sessionId={activePaneBackend ?? ""}
                         attachedId={t.panes[t.activePane]?.tmux?.id}
+                        teamGrouping={teamPluginEnabled}
                         reuseTabs={settings.reuseTmuxTabs !== false}
                         onReuseTabsChange={(enabled) => updateSettings({ ...settings, reuseTmuxTabs: enabled })}
                         onClose={() => togglePanel(t.id, null)}
@@ -1391,7 +1431,7 @@ export default function App() {
                   detailsOpen={panel === "monitor"}
                   onDetailsToggle={() => togglePanel(t.id, "monitor")}
                   targetId={"monitor-dock-" + t.id}
-                  center={t.id === activeTabId ? <PaneMemberStatus
+                  center={t.id === activeTabId && teamPluginEnabled && (serviceTeamsEnabled || hasTaskboardConfigured) ? <PaneMemberStatus
                     pane={t.panes[t.activePane]}
                     profile={collaboration}
                     board={statusBoard}
@@ -1605,6 +1645,7 @@ export default function App() {
       )}
       {showSettings && (
         <SettingsModal
+          teamPluginEnabled={teamPluginEnabled}
           collaborationSessions={tabs.flatMap(t=>t.panes.map(pane=>({pane,backendId:backendIds[pane.id]??""})))}
           servers={servers}
           settings={settings}

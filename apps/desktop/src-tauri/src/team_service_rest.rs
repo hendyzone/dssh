@@ -261,6 +261,9 @@ impl TeamService {
 }
 impl Actor {
     pub(super) fn rest_context(&self, project: &str) -> Result<RestContext, WriteError> {
+        if !self.enabled {
+            return Err(WriteError::new("not_configured", 0));
+        }
         let endpoint = self
             .endpoint
             .clone()

@@ -2,19 +2,25 @@ import { useState, type DragEvent } from "react";
 import { Button } from "./ui/button";
 import PanelIcon from "./PanelIcon";
 import {
-  canHidePanel, defaultLayout, panelsOnSide, placePanel, setPanelHidden, setPanelSide,
-  type PanelLayout, type PanelSide,
+  defaultLayout, panelsOnSide, placePanel, setPanelHidden, setPanelSide,
+  type PanelId, type PanelLayout, type PanelSide,
 } from "../lib/sidePanelLayout";
 import "./SidePanelSettings.css";
 
 /** Settings section for the two icon rails: side, visibility, order (drag the grip). */
-export default function SidePanelSettings({layout, onChange}: {
+export default function SidePanelSettings({layout, onChange, availablePanels}: {
+  availablePanels?: ReadonlySet<PanelId>;
   layout: PanelLayout;
   onChange: (next: PanelLayout) => void;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const rows = [...panelsOnSide(layout, "left"), ...panelsOnSide(layout, "right")];
+  const rows = [...panelsOnSide(layout, "left"), ...panelsOnSide(layout, "right")]
+    .filter(item => !availablePanels || availablePanels.has(item.id));
+  const reset = () => {
+    const defaults = defaultLayout();
+    onChange({...layout, ...Object.fromEntries(rows.map(({id}) => [id, defaults[id]]))});
+  };
   const drop = (event: DragEvent<HTMLElement>, id: string) => {
     event.preventDefault();
     const source = event.dataTransfer.getData("text/plain") || dragging;
@@ -33,7 +39,7 @@ export default function SidePanelSettings({layout, onChange}: {
   return <div className="side-panel-settings">
     <div className="side-panel-settings-head">
       <strong>侧栏</strong>
-      <Button variant="outline" size="sm" onClick={() => onChange(defaultLayout())}>恢复默认</Button>
+      <Button variant="outline" size="sm" onClick={reset}>恢复默认</Button>
     </div>
     <ul className="side-panel-settings-list" aria-label="侧栏面板">
       {rows.map(item => {
@@ -53,7 +59,7 @@ export default function SidePanelSettings({layout, onChange}: {
             {sideButton(item.id, "right", "右")}
           </span>
           <label className="side-panel-settings-show">
-            <input type="checkbox" checked={!pref.hidden} disabled={!canHidePanel(layout, item.id)}
+            <input type="checkbox" checked={!pref.hidden} disabled={!pref.hidden && !rows.some(other => other.id !== item.id && !layout[other.id].hidden)}
               aria-label={`显示 ${item.label}`}
               onChange={event => onChange(setPanelHidden(layout, item.id, !event.target.checked))}/>
             显示

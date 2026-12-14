@@ -90,6 +90,8 @@ See [Workspace tools](docs/workspace-tools.md) and [Program status and tmux](doc
 
 ## 👥 Agent teams, tasks and quota
 
+**Team collaboration** and **AI model quota** are independent built-in plugins. Both are off on a fresh install. Enable them under **Settings → Plugins**. Existing team, task board, and collaboration settings keep the team plugin enabled until you choose a different setting.
+
 Optional **Agent collaboration** (「Agent 协作」) is configured per tmux session + worktree under Settings → Team → Advanced: per-session Agent collaboration (mail) (「设置 → 团队 → 高级：按会话的 Agent 协作（邮件）」). It shows shared tasks and handoffs from a taskboard server you configure, and lets you search, preview, send and reply to messages through amail. It is off by default and credentials stay on the server. See [Agent collaboration](docs/agent-collaboration.md) (Chinese).
 
 **Team panel** (「团队」): configure a team service URL and project subscriptions in Settings → Team (「设置 → 团队」). Members and their live state arrive through WebSocket independently of the current terminal's tmux session. Open a registered member's tmux session across servers in one click ([details](docs/agent-collaboration.md#从-lead-跳转到成员终端)).

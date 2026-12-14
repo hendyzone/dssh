@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{
     connect_async_with_config,
@@ -191,6 +191,7 @@ enum Command {
     ),
     Configure(String, String, oneshot::Sender<Result<Value, String>>),
     Subscribe(Vec<String>, oneshot::Sender<Result<(), String>>),
+    SetEnabled(bool, oneshot::Sender<()>),
     Shutdown(oneshot::Sender<()>),
     Read(oneshot::Sender<Value>),
     RestContext(
@@ -213,6 +214,7 @@ enum CommandEffect {
     Stop,
 }
 struct Actor {
+    enabled: bool,
     endpoint: Option<String>,
     projects: BTreeSet<String>,
     snapshots: BTreeMap<String, Value>,
@@ -238,6 +240,7 @@ impl TeamService {
             json!({"state":"offline", "since":timestamp(), "token_configured":false}),
         ));
         let actor = Actor {
+            enabled: true,
             endpoint: None,
             projects: BTreeSet::new(),
             snapshots: BTreeMap::new(),
@@ -300,6 +303,14 @@ impl TeamService {
             .map_err(|_| "Team service stopped")?;
         rx.await.map_err(|_| "Team service stopped".into())
     }
+    pub async fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Command::SetEnabled(enabled, tx))
+            .await
+            .map_err(|_| "Team service stopped")?;
+        rx.await.map_err(|_| "Team service stopped".into())
+    }
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
         if self.tx.send(Command::Shutdown(tx)).await.is_ok() {
@@ -325,7 +336,7 @@ impl Actor {
     fn settings(&self) -> Result<(), String> {
         atomic_json(
             &self.directory.join("config.json"),
-            &json!({"endpoint":self.endpoint,"projects":self.projects}),
+            &json!({"endpoint":self.endpoint,"projects":self.projects,"enabled":self.enabled}),
         )
     }
     fn cache(&self) -> Result<(), String> {
@@ -347,6 +358,7 @@ impl Actor {
     }
     fn load(&mut self) {
         if let Some(config) = read_json(&self.directory.join("config.json")) {
+            self.enabled = config.get("enabled").and_then(Value::as_bool).unwrap_or(true);
             self.endpoint = config["endpoint"]
                 .as_str()
                 .and_then(|url| validate_url(url).ok());
@@ -459,6 +471,23 @@ impl Actor {
                 let _ = reply.send(json!({"url":self.endpoint,"projects":self.projects,
                     "status":status,"snapshots":self.snapshots}));
                 return CommandEffect::Keep;
+            }
+            Some(Command::SetEnabled(enabled, reply)) => {
+                let changed = enabled != self.enabled;
+                self.enabled = enabled;
+                let _ = self.settings();
+                if enabled {
+                    if self.configured {
+                        self.halted = false;
+                    }
+                } else {
+                    self.generation = self.generation.wrapping_add(1);
+                    self.status("offline");
+                }
+                let _ = reply.send(());
+                if !changed && !enabled {
+                    return CommandEffect::Keep;
+                }
             }
             Some(Command::Shutdown(reply)) => {
                 let _ = reply.send(());
@@ -666,7 +695,7 @@ impl Actor {
         self.load();
         let mut failures = 0u32;
         loop {
-            if self.endpoint.is_none() || self.projects.is_empty() || self.halted {
+            if !self.enabled || self.endpoint.is_none() || self.projects.is_empty() || self.halted {
                 if matches!(self.command(rx.recv().await), CommandEffect::Stop) {
                     break;
                 }
@@ -889,6 +918,25 @@ pub async fn team_service_subscribe(
     projects: Vec<String>,
 ) -> Result<(), String> {
     state.subscribe(projects).await
+}
+#[tauri::command]
+pub async fn team_service_set_enabled(
+    app: AppHandle,
+    state: State<'_, TeamService>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.set_enabled(enabled).await?;
+    #[cfg(not(target_os = "android"))]
+    if !enabled {
+        for label in ["office", "team"] {
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.close();
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    let _ = app;
+    Ok(())
 }
 #[tauri::command]
 pub async fn team_service_read(state: State<'_, TeamService>) -> Result<Value, String> {

@@ -54,7 +54,10 @@ export interface TabInfo {
   activePane: number;
 }
 
+export type PluginId = "team" | "quota";
+
 export interface AppSettings {
+  plugins?: Partial<Record<PluginId, boolean>>;
   /** Keep office status avatars static when disabled (default enabled). */
   teamAvatarAnimation?: boolean;
   reuseTmuxTabs?: boolean;

@@ -85,9 +85,9 @@ export function resolveWorktree(sessionId: string, tmux: NonNullable<SessionInfo
 export function collaborationMailHome(p: CollaborationProfile): string {
   return `${p.workdir.replace(/\/$/,"")}/.dssh/agents/tmux-${p.tmuxId.slice(1)}-${p.tmuxCreated}`;
 }
-export function useActiveCollaboration(profiles: Record<string, CollaborationProfile>, pane: SessionInfo | undefined, backendId: string | null | undefined, cwd: string | undefined) {
+export function useActiveCollaboration(profiles: Record<string, CollaborationProfile>, pane: SessionInfo | undefined, backendId: string | null | undefined, cwd: string | undefined, enabled = true) {
   const [resolved,setResolved] = useState<{key:string;root:string}|null>(null);
-  const candidates = Object.entries(profiles).filter(([key,p])=>p.enabled && pane?.tmux && key===collaborationKey(pane.server.id,p) && p.tmuxId===pane.tmux.id && p.tmuxCreated===pane.tmux.created);
+  const candidates = Object.entries(profiles).filter(([key,p])=>enabled && p.enabled && pane?.tmux && key===collaborationKey(pane.server.id,p) && p.tmuxId===pane.tmux.id && p.tmuxCreated===pane.tmux.created);
   const key=JSON.stringify([pane?.id,backendId,cwd,pane?.tmux,candidates]);
   useEffect(()=>{
     let live=true;
