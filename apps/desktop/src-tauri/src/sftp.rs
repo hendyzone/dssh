@@ -7,7 +7,7 @@ use std::{
 };
 
 use russh_sftp::{
-    client::{error::Error as SftpError, RawSftpSession, SftpSession},
+    client::{error::Error as SftpError, SftpSession},
     protocol::{FileAttributes, StatusCode},
 };
 use serde::Serialize;
@@ -122,21 +122,14 @@ fn emit_progress(
     let _ = app.emit_to(tauri::EventTarget::webview_window("main"), &progress_event_name(session_id), payload);
 }
 
-async fn open_sftp_stream(
-    state: &SshState,
-    session_id: &str,
-) -> Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static, Error> {
+pub(crate) async fn open_sftp(state: &SshState, session_id: &str) -> Result<SftpSession, Error> {
     let handle = state
         .get_handle(session_id)
         .await
         .ok_or_else(|| Error::NotFound(session_id.to_owned()))?;
     let channel = handle.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
-    Ok(channel.into_stream())
-}
-
-pub(crate) async fn open_sftp(state: &SshState, session_id: &str) -> Result<SftpSession, Error> {
-    Ok(SftpSession::new(open_sftp_stream(state, session_id).await?).await?)
+    Ok(SftpSession::new(channel.into_stream()).await?)
 }
 
 #[tauri::command]
@@ -666,7 +659,7 @@ mod clipboard_tests {
         use std::{fs, os::unix::fs::{symlink, DirBuilderExt, PermissionsExt}, process::Stdio};
         use tokio::process::Child;
 
-        fn server(home: &Path) -> Option<(impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static, Child)> {
+        async fn session(home: &Path) -> Option<(SftpSession, Child)> {
             let Some(server) = ["/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/libexec/sftp-server"]
                 .into_iter().find(|path| Path::new(path).is_file()) else {
                 eprintln!("跳过：本机没有 OpenSSH sftp-server");
@@ -682,16 +675,7 @@ mod clipboard_tests {
                 .kill_on_drop(true)
                 .spawn().unwrap();
             let stream = tokio::io::join(process.stdout.take().unwrap(), process.stdin.take().unwrap());
-            Some((stream, process))
-        }
-
-        async fn sessions(home: &Path) -> Option<(SftpSession, RawSftpSession, Child, Child)> {
-            let (stream, data_process) = server(home)?;
-            let (mkdir_stream, mkdir_process) = server(home).unwrap();
-            let sftp = SftpSession::new(stream).await.unwrap();
-            let mkdir = RawSftpSession::new(mkdir_stream);
-            mkdir.init().await.unwrap();
-            Some((sftp, mkdir, data_process, mkdir_process))
+            Some((SftpSession::new(stream).await.unwrap(), process))
         }
 
         fn mode(path: &Path) -> u32 {
@@ -722,13 +706,13 @@ mod clipboard_tests {
             let local_path = local.0.join("报告.pdf");
             fs::create_dir(&local_path).unwrap();
             fs::write(local_path.join("文件.txt"), b"native").unwrap();
-            let Some((sftp, mkdir, _data_process, _mkdir_process)) = sessions(&home.0).await else { return; };
-            let (other_sftp, other_mkdir, _other_data_process, _other_mkdir_process) = sessions(&home.0).await.unwrap();
+            let Some((sftp, _process)) = session(&home.0).await else { return; };
+            let (other_sftp, _other_process) = session(&home.0).await.unwrap();
             let (first, second, screenshot, native) = tokio::join!(
-                write_clipboard_file(&sftp, &mkdir, "files", "报告.pdf", b"first"),
-                write_clipboard_file(&other_sftp, &other_mkdir, "files", "报告.pdf", b"second"),
-                write_clipboard_file(&sftp, &mkdir, "image", "screenshot.png", b"screenshot"),
-                upload_clipboard_paths(&other_sftp, &other_mkdir, vec![local_path.to_str().unwrap().to_owned()]),
+                write_clipboard_file(&sftp, "files", "报告.pdf", b"first"),
+                write_clipboard_file(&other_sftp, "files", "报告.pdf", b"second"),
+                write_clipboard_file(&sftp, "image", "screenshot.png", b"screenshot"),
+                upload_clipboard_paths(&other_sftp, vec![local_path.to_str().unwrap().to_owned()]),
             );
             let first = first.unwrap();
             let second = second.unwrap();
@@ -755,14 +739,14 @@ mod clipboard_tests {
                 for link in [false, true] {
                     let home = test_home();
                     let path = home.0.join(relative);
-                    fs::DirBuilder::new().recursive(true).mode(0o755).create(path.parent().unwrap()).unwrap();
+                    fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent().unwrap()).unwrap();
                     if link {
                         symlink(&outside.0, &path).unwrap();
                     } else {
                         fs::write(&path, b"keep").unwrap();
                     }
-                    let Some((sftp, mkdir, _data_process, _mkdir_process)) = sessions(&home.0).await else { return; };
-                    assert!(clipboard_directory(&sftp, &mkdir, "image").await.unwrap_err().to_string().contains(relative));
+                    let Some((sftp, _process)) = session(&home.0).await else { return; };
+                    assert!(clipboard_directory(&sftp, "image").await.unwrap_err().to_string().ends_with(relative));
                     if link {
                         assert_eq!(fs::read_link(&path).unwrap(), outside.0);
                     } else {
@@ -774,129 +758,157 @@ mod clipboard_tests {
 
             let home = test_home();
             let cache = home.0.join(".cache");
-            let root = cache.join("dssh/clipboard");
-            fs::DirBuilder::new().recursive(true).mode(0o755).create(&root).unwrap();
+            let dssh = cache.join("dssh");
+            let root = dssh.join("clipboard");
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(&dssh).unwrap();
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&dssh, fs::Permissions::from_mode(0o755)).unwrap();
+            let Some((sftp, _process)) = session(&home.0).await else { return; };
+            assert!(clipboard_directory(&sftp, "files").await.unwrap_err().to_string().ends_with(".cache/dssh"));
+            assert!(!root.exists());
+            assert_eq!(mode(&dssh), 0o755);
+            fs::set_permissions(&dssh, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::create_dir(&root).unwrap();
             fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-            let Some((sftp, mkdir, _data_process, _mkdir_process)) = sessions(&home.0).await else { return; };
-            assert!(clipboard_directory(&sftp, &mkdir, "files").await.is_err());
+            assert!(clipboard_directory(&sftp, "files").await.unwrap_err().to_string().ends_with(".cache/dssh/clipboard"));
             assert_eq!(mode(&root), 0o755);
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o775)).unwrap();
-            assert!(clipboard_directory(&sftp, &mkdir, "files").await.is_err());
+            assert!(clipboard_directory(&sftp, "files").await.unwrap_err().to_string().ends_with(".cache"));
             assert_eq!(mode(&cache), 0o775);
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(clipboard_directory(&sftp, &mkdir, "files").await.is_ok());
+            assert!(clipboard_directory(&sftp, "files").await.is_ok());
             assert_eq!(mode(&cache), 0o755);
+        }
+
+        #[tokio::test]
+        async fn clipboard_rejects_unsafe_home_before_creating_cache() {
+            let home = test_home();
+            let Some((sftp, _process)) = session(&home.0).await else { return; };
+            for unsafe_mode in [0o770, 0o707] {
+                fs::set_permissions(&home.0, fs::Permissions::from_mode(unsafe_mode)).unwrap();
+                assert!(clipboard_directory(&sftp, "files").await.unwrap_err().to_string()
+                    .ends_with(fs::canonicalize(&home.0).unwrap().to_str().unwrap()));
+                assert_eq!(mode(&home.0), unsafe_mode);
+                assert!(!home.0.join(".cache").exists());
+            }
         }
 
         #[tokio::test]
         async fn clipboard_failed_upload_removes_only_its_attempt_directory() {
             let home = test_home();
-            let Some((sftp, mkdir, _data_process, _mkdir_process)) = sessions(&home.0).await else { return; };
-            let kept = write_clipboard_file(&sftp, &mkdir, "files", "keep.txt", b"keep").await.unwrap();
-            assert!(write_clipboard_file(&sftp, &mkdir, "files", &"a".repeat(1024), b"fail").await.is_err());
+            let Some((sftp, _process)) = session(&home.0).await else { return; };
+            let kept = write_clipboard_file(&sftp, "files", "keep.txt", b"keep").await.unwrap();
+            assert!(write_clipboard_file(&sftp, "files", &"a".repeat(1024), b"fail").await.is_err());
             let missing = home.0.join("missing.txt").into_os_string().into_string().unwrap();
-            assert!(upload_clipboard_paths(&sftp, &mkdir, vec![missing]).await.is_err());
+            assert!(upload_clipboard_paths(&sftp, vec![missing]).await.is_err());
             assert_eq!(fs::read_dir(home.0.join(".cache/dssh/clipboard")).unwrap().count(), 1);
             assert_eq!(fs::read(kept).unwrap(), b"keep");
         }
     }
 }
 
-async fn open_clipboard_sftp(
-    state: &SshState,
-    session_id: &str,
-) -> Result<(SftpSession, RawSftpSession), Error> {
-    let sftp = open_sftp(state, session_id).await?;
-    let mkdir = RawSftpSession::new(open_sftp_stream(state, session_id).await?);
-    mkdir.init().await?;
-    Ok((sftp, mkdir))
+fn unsafe_clipboard_directory(path: &str) -> Error {
+    Error::Io(format!("不安全的剪贴板目录: {path}"))
 }
 
-fn private_directory_attrs() -> FileAttributes {
-    FileAttributes { permissions: Some(0o700), ..Default::default() }
-}
-
-fn check_clipboard_directory(
+fn clipboard_directory_mode(
     path: &str,
     attrs: FileAttributes,
     owner: u32,
-    private: bool,
-) -> Result<(), Error> {
-    let safe_mode = attrs.permissions.is_some_and(|mode| {
-        mode & 0o170000 == 0o040000
-            && if private { mode & 0o7777 == 0o700 } else { mode & 0o022 == 0 }
-    });
-    if !safe_mode || !matches!(attrs.uid, Some(uid) if uid == owner || uid == 0) {
-        return Err(Error::Io(format!("不安全的剪贴板目录: {path}")));
+) -> Result<u32, Error> {
+    match (attrs.permissions, attrs.uid) {
+        (Some(mode), Some(uid)) if mode & 0o170000 == 0o040000 && (uid == owner || uid == 0) => {
+            Ok(mode & 0o7777)
+        }
+        _ => Err(unsafe_clipboard_directory(path)),
     }
-    Ok(())
+}
+
+async fn finish_new_clipboard_directory(
+    sftp: &SftpSession,
+    path: &str,
+    owner: u32,
+) -> Result<(), Error> {
+    let result = async {
+        sftp.set_metadata(path, FileAttributes {
+            permissions: Some(0o700),
+            ..Default::default()
+        }).await?;
+        if clipboard_directory_mode(path, sftp.symlink_metadata(path).await?, owner)? != 0o700 {
+            return Err(unsafe_clipboard_directory(path));
+        }
+        Ok(())
+    }.await;
+    if result.is_err() {
+        let _ = sftp.remove_dir(path).await;
+    }
+    result
 }
 
 async fn ensure_clipboard_parent(
-    mkdir: &RawSftpSession,
+    sftp: &SftpSession,
     path: &str,
     owner: u32,
     private: bool,
 ) -> Result<(), Error> {
-    match mkdir.lstat(path).await {
-        Ok(metadata) => return check_clipboard_directory(path, metadata.attrs, owner, private),
-        Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile => {}
-        Err(error) => return Err(error.into()),
-    }
-    match mkdir.mkdir(path, private_directory_attrs()).await {
-        Ok(_) => {
-            let result = async {
-                check_clipboard_directory(path, mkdir.lstat(path).await?.attrs, owner, true)
-            }.await;
-            if result.is_err() {
-                let _ = mkdir.rmdir(path).await;
+    let mut metadata = match sftp.symlink_metadata(path).await {
+        Ok(metadata) => metadata,
+        Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile => {
+            match sftp.create_dir(path).await {
+                Ok(()) => return finish_new_clipboard_directory(sftp, path, owner).await,
+                Err(SftpError::Status(status)) if status.status_code == StatusCode::Failure => {
+                    sftp.symlink_metadata(path).await.map_err(|_| SftpError::Status(status))?
+                }
+                Err(error) => return Err(error.into()),
             }
-            result
         }
-        Err(SftpError::Status(status)) if status.status_code == StatusCode::Failure => {
-            let metadata = mkdir.lstat(path).await.map_err(|_| SftpError::Status(status))?;
-            check_clipboard_directory(path, metadata.attrs, owner, private)
+        Err(error) => return Err(error.into()),
+    };
+    let mut retries = 5;
+    loop {
+        let mode = clipboard_directory_mode(path, metadata, owner)?;
+        if (private && mode == 0o700) || (!private && mode & 0o022 == 0) {
+            return Ok(());
         }
-        Err(error) => Err(error.into()),
+        if retries == 0 {
+            return Err(unsafe_clipboard_directory(path));
+        }
+        retries -= 1;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        metadata = sftp.symlink_metadata(path).await?;
     }
 }
 
-async fn clipboard_directory(sftp: &SftpSession, mkdir: &RawSftpSession, kind: &str) -> Result<String, Error> {
+async fn clipboard_directory(sftp: &SftpSession, kind: &str) -> Result<String, Error> {
     let home = sftp.canonicalize(".").await?;
     if !home.starts_with('/') || home.split('/').any(|part| matches!(part, "." | "..")) {
         return Err(Error::Io("远端用户目录不是规范的绝对路径".into()));
     }
-    let home_attrs = mkdir.lstat(&home).await?.attrs;
+    let home_attrs = sftp.symlink_metadata(&home).await?;
     let owner = home_attrs.uid.ok_or_else(|| Error::Io(format!("无法验证远端用户目录属主: {home}")))?;
-    check_clipboard_directory(&home, home_attrs, owner, false)?;
+    if clipboard_directory_mode(&home, home_attrs, owner)? & 0o022 != 0 {
+        return Err(unsafe_clipboard_directory(&home));
+    }
     let mut parent = home.trim_end_matches('/').to_owned();
-    for (name, private) in [(".cache", false), ("dssh", false), ("clipboard", true)] {
+    for (name, private) in [(".cache", false), ("dssh", true), ("clipboard", true)] {
         parent.push('/');
         parent.push_str(name);
-        ensure_clipboard_parent(mkdir, &parent, owner, private).await?;
+        ensure_clipboard_parent(sftp, &parent, owner, private).await?;
     }
     let dir = format!("{parent}/{kind}-{}", random_name());
-    mkdir.mkdir(&dir, private_directory_attrs()).await?;
-    let result = async {
-        check_clipboard_directory(&dir, mkdir.lstat(&dir).await?.attrs, owner, true)
-    }.await;
-    if let Err(error) = result {
-        let _ = mkdir.rmdir(&dir).await;
-        return Err(error);
-    }
+    sftp.create_dir(&dir).await?;
+    finish_new_clipboard_directory(sftp, &dir, owner).await?;
     Ok(dir)
 }
 
 async fn write_clipboard_file(
     sftp: &SftpSession,
-    mkdir: &RawSftpSession,
     kind: &str,
     name: &str,
     data: &[u8],
 ) -> Result<String, Error> {
-    let dir = clipboard_directory(sftp, mkdir, kind).await?;
+    let dir = clipboard_directory(sftp, kind).await?;
     let path = format!("{dir}/{name}");
     if let Err(error) = write_remote_file(sftp, &path, data, true).await {
         let _ = sftp.remove_file(&path).await;
@@ -910,27 +922,27 @@ async fn write_clipboard_file(
 pub async fn sftp_clipboard_file(state: State<'_, SshState>, session_id: String, name: String, data: Vec<u8>) -> Result<String, Error> {
     clipboard_filename(&name)?;
     if data.len() > 100 * 1024 * 1024 { return Err(Error::Io("浏览器剪贴板文件超过 100 MB，请从资源管理器复制或使用 SFTP 上传".into())); }
-    let (sftp, mkdir) = open_clipboard_sftp(&state, &session_id).await?;
-    let result = write_clipboard_file(&sftp, &mkdir, "files", &name, &data).await;
+    let sftp = open_sftp(&state, &session_id).await?;
+    let result = write_clipboard_file(&sftp, "files", &name, &data).await;
     let _ = sftp.close().await;
     result
 }
 
 #[tauri::command]
 pub async fn sftp_clipboard_upload(state: State<'_, SshState>, session_id: String, paths: Vec<String>) -> Result<Vec<String>, Error> {
-    let (sftp, mkdir) = open_clipboard_sftp(&state, &session_id).await?;
-    let result = upload_clipboard_paths(&sftp, &mkdir, paths).await;
+    let sftp = open_sftp(&state, &session_id).await?;
+    let result = upload_clipboard_paths(&sftp, paths).await;
     let _ = sftp.close().await;
     result
 }
 
-async fn upload_clipboard_paths(sftp: &SftpSession, mkdir: &RawSftpSession, paths: Vec<String>) -> Result<Vec<String>, Error> {
+async fn upload_clipboard_paths(sftp: &SftpSession, paths: Vec<String>) -> Result<Vec<String>, Error> {
     let mut uploaded = Vec::new();
     for local in paths {
         let local = Path::new(&local);
         let name = local.file_name().and_then(|value| value.to_str()).ok_or_else(|| Error::Io("无效的文件路径".into()))?;
         clipboard_filename(name)?;
-        let dir = clipboard_directory(sftp, mkdir, "files").await?;
+        let dir = clipboard_directory(sftp, "files").await?;
         let remote = format!("{dir}/{name}");
         let transfer = random_name();
         let (entries, _) = match plan_upload(local, &remote, &transfer).await {
@@ -967,8 +979,10 @@ pub async fn sftp_clipboard_image(
     if data.len() > 20 * 1024 * 1024 || !data.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
         return Err(Error::Io("仅支持不超过 20 MB 的 PNG 截图".into()));
     }
-    let (sftp, mkdir) = open_clipboard_sftp(&state, &session_id).await?;
-    let result = write_clipboard_file(&sftp, &mkdir, "image", "screenshot.png", &data).await;
+    let sftp = open_sftp(&state, &session_id).await?;
+    let result = write_clipboard_file(&sftp, "image", "screenshot.png", &data)
+        .await
+        .map_err(|error| Error::Io(format!("创建或写入截图失败: {error}")));
     let _ = sftp.close().await;
     result
 }
