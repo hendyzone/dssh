@@ -653,6 +653,16 @@ mod clipboard_tests {
         }
     }
 
+    #[test]
+    fn clipboard_directory_rejects_untrusted_owner() {
+        let error = clipboard_directory_mode("/home/user/.cache", FileAttributes {
+            permissions: Some(0o040755),
+            uid: Some(1001),
+            ..Default::default()
+        }, 1000).unwrap_err();
+        assert!(error.to_string().contains("目录属主不是当前用户或 root: /home/user/.cache"));
+    }
+
     #[cfg(unix)]
     mod openssh {
         use super::*;
@@ -733,6 +743,29 @@ mod clipboard_tests {
         }
 
         #[tokio::test]
+        async fn clipboard_waits_for_concurrent_creator_to_restrict_permissions() {
+            let home = test_home();
+            let cache = home.0.join(".cache");
+            let dssh = cache.join("dssh");
+            let root = dssh.join("clipboard");
+            fs::DirBuilder::new().mode(0o700).create(&cache).unwrap();
+            fs::create_dir(&dssh).unwrap();
+            fs::set_permissions(&dssh, fs::Permissions::from_mode(0o777)).unwrap();
+            let Some((sftp, _process)) = session(&home.0).await else { return; };
+            let upload = write_clipboard_file(&sftp, "files", "wait.txt", b"after chmod");
+            let restrict = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                assert_eq!(mode(&dssh), 0o777);
+                assert!(!root.exists());
+                fs::set_permissions(&dssh, fs::Permissions::from_mode(0o700)).unwrap();
+            });
+            let (result, restricted) = tokio::join!(upload, restrict);
+            restricted.unwrap();
+            let path = result.unwrap();
+            assert_eq!(fs::read(path).unwrap(), b"after chmod");
+        }
+
+        #[tokio::test]
         async fn clipboard_rejects_links_files_and_unsafe_existing_modes() {
             let outside = upload_tests::LocalTree::new();
             for relative in [".cache", ".cache/dssh", ".cache/dssh/clipboard"] {
@@ -746,7 +779,9 @@ mod clipboard_tests {
                         fs::write(&path, b"keep").unwrap();
                     }
                     let Some((sftp, _process)) = session(&home.0).await else { return; };
-                    assert!(clipboard_directory(&sftp, "image").await.unwrap_err().to_string().ends_with(relative));
+                    let error = clipboard_directory(&sftp, "image").await.unwrap_err().to_string();
+                    assert!(error.contains("不是实际目录"));
+                    assert!(error.ends_with(relative));
                     if link {
                         assert_eq!(fs::read_link(&path).unwrap(), outside.0);
                     } else {
@@ -764,7 +799,9 @@ mod clipboard_tests {
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
             fs::set_permissions(&dssh, fs::Permissions::from_mode(0o755)).unwrap();
             let Some((sftp, _process)) = session(&home.0).await else { return; };
-            assert!(clipboard_directory(&sftp, "files").await.unwrap_err().to_string().ends_with(".cache/dssh"));
+            let error = clipboard_directory(&sftp, "files").await.unwrap_err().to_string();
+            assert!(error.contains("私有目录权限必须为 0700"));
+            assert!(error.ends_with(".cache/dssh"));
             assert!(!root.exists());
             assert_eq!(mode(&dssh), 0o755);
             fs::set_permissions(&dssh, fs::Permissions::from_mode(0o700)).unwrap();
@@ -774,7 +811,9 @@ mod clipboard_tests {
             assert_eq!(mode(&root), 0o755);
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o775)).unwrap();
-            assert!(clipboard_directory(&sftp, "files").await.unwrap_err().to_string().ends_with(".cache"));
+            let error = clipboard_directory(&sftp, "files").await.unwrap_err().to_string();
+            assert!(error.contains("组或其他用户可写"));
+            assert!(error.ends_with(".cache"));
             assert_eq!(mode(&cache), 0o775);
             fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
             assert!(clipboard_directory(&sftp, "files").await.is_ok());
@@ -808,8 +847,8 @@ mod clipboard_tests {
     }
 }
 
-fn unsafe_clipboard_directory(path: &str) -> Error {
-    Error::Io(format!("不安全的剪贴板目录: {path}"))
+fn unsafe_clipboard_directory(path: &str, reason: &str) -> Error {
+    Error::Io(format!("不安全的剪贴板目录，{reason}: {path}"))
 }
 
 fn clipboard_directory_mode(
@@ -817,11 +856,24 @@ fn clipboard_directory_mode(
     attrs: FileAttributes,
     owner: u32,
 ) -> Result<u32, Error> {
-    match (attrs.permissions, attrs.uid) {
-        (Some(mode), Some(uid)) if mode & 0o170000 == 0o040000 && (uid == owner || uid == 0) => {
-            Ok(mode & 0o7777)
-        }
-        _ => Err(unsafe_clipboard_directory(path)),
+    let mode = attrs.permissions.ok_or_else(|| unsafe_clipboard_directory(path, "无法验证目录类型和权限"))?;
+    if mode & 0o170000 != 0o040000 {
+        return Err(unsafe_clipboard_directory(path, "不是实际目录（不允许符号链接）"));
+    }
+    match attrs.uid {
+        Some(uid) if uid == owner || uid == 0 => Ok(mode & 0o7777),
+        Some(_) => Err(unsafe_clipboard_directory(path, "目录属主不是当前用户或 root")),
+        None => Err(unsafe_clipboard_directory(path, "无法验证目录属主")),
+    }
+}
+
+fn clipboard_permission_issue(mode: u32, private: bool) -> Option<&'static str> {
+    if mode & 0o022 != 0 {
+        Some("目录对组或其他用户可写")
+    } else if private && mode != 0o700 {
+        Some("私有目录权限必须为 0700")
+    } else {
+        None
     }
 }
 
@@ -835,8 +887,9 @@ async fn finish_new_clipboard_directory(
             permissions: Some(0o700),
             ..Default::default()
         }).await?;
-        if clipboard_directory_mode(path, sftp.symlink_metadata(path).await?, owner)? != 0o700 {
-            return Err(unsafe_clipboard_directory(path));
+        let mode = clipboard_directory_mode(path, sftp.symlink_metadata(path).await?, owner)?;
+        if let Some(reason) = clipboard_permission_issue(mode, true) {
+            return Err(unsafe_clipboard_directory(path, reason));
         }
         Ok(())
     }.await;
@@ -868,11 +921,11 @@ async fn ensure_clipboard_parent(
     let mut retries = 5;
     loop {
         let mode = clipboard_directory_mode(path, metadata, owner)?;
-        if (private && mode == 0o700) || (!private && mode & 0o022 == 0) {
+        let Some(reason) = clipboard_permission_issue(mode, private) else {
             return Ok(());
-        }
+        };
         if retries == 0 {
-            return Err(unsafe_clipboard_directory(path));
+            return Err(unsafe_clipboard_directory(path, reason));
         }
         retries -= 1;
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -887,8 +940,9 @@ async fn clipboard_directory(sftp: &SftpSession, kind: &str) -> Result<String, E
     }
     let home_attrs = sftp.symlink_metadata(&home).await?;
     let owner = home_attrs.uid.ok_or_else(|| Error::Io(format!("无法验证远端用户目录属主: {home}")))?;
-    if clipboard_directory_mode(&home, home_attrs, owner)? & 0o022 != 0 {
-        return Err(unsafe_clipboard_directory(&home));
+    let home_mode = clipboard_directory_mode(&home, home_attrs, owner)?;
+    if let Some(reason) = clipboard_permission_issue(home_mode, false) {
+        return Err(unsafe_clipboard_directory(&home, reason));
     }
     let mut parent = home.trim_end_matches('/').to_owned();
     for (name, private) in [(".cache", false), ("dssh", true), ("clipboard", true)] {
