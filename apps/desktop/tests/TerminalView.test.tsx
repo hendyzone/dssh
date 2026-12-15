@@ -1007,13 +1007,14 @@ it("does not insert uploaded file paths after the terminal becomes inactive", as
 
 it("uploads a clipboard screenshot and inserts only its remote path", async () => {
   const png = {size:8,arrayBuffer:async()=>new Uint8Array([137,80,78,71,13,10,26,10]).buffer};
+  const remotePath = "/home/demo/.cache/dssh/clipboard/image-0123456789abcdef0123456789abcdef/screenshot.png";
   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{read:vi.fn().mockResolvedValue([{types:["image/png"],getType:async()=>png}])}});
-  mocks.invoke.mockImplementation(async(command:string)=>command === "ssh_connect" ? "backend" : command === "sftp_clipboard_image" ? "/home/demo/.dssh-image-test/screenshot.png" : undefined);
+  mocks.invoke.mockImplementation(async(command:string)=>command === "ssh_connect" ? "backend" : command === "sftp_clipboard_image" ? remotePath : undefined);
   const view=render(<TerminalView {...props}/>); await settle();
   fireEvent.contextMenu(view.container.querySelector("canvas")!);
   fireEvent.click(screen.getByRole("menuitem",{name:"粘贴截图（上传到远程）"})); await settle();
   expect(mocks.invoke).toHaveBeenCalledWith("sftp_clipboard_image",{sessionId:"backend",data:[137,80,78,71,13,10,26,10]});
-  expect(mocks.instances[0].pastedData).toHaveBeenCalledWith('"/home/demo/.dssh-image-test/screenshot.png" ');
+  expect(mocks.instances[0].pastedData).toHaveBeenCalledWith(`"${remotePath}" `);
   Reflect.deleteProperty(navigator,"clipboard");
 });
 
