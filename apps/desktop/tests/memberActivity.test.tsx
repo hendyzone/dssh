@@ -136,6 +136,21 @@ describe("team panel row",()=>{
     expect(chipsC.textContent).toContain("空闲·可派活"); // T94：名单手写不再参与判定
     expect(screen.queryByText("工作中")).toBeNull();
   });
+  it("紧凑行只缩写席位，保留完整箱名提示、工具和模型",()=>{
+    const seat=member("nst-vision-w3","codex · gpt-6.3-astra"),legacy=member("demo-host-pi");
+    const lead=member("demo-lead","Lead");
+    lead.tmux.name="demo-lead";
+    const {container}=render(<TeamDynamics {...props([lead,seat,legacy],{
+      [memberKey(seat)]:report(seat,{state:"idle"}),
+      [memberKey(legacy)]:report(legacy,{state:"idle"}),
+    })}/>);
+    const identity=(m:TeamMember)=>container.querySelector(`[data-member-key="${memberKey(m)}"] .team-compact-head .team-ai-identity`);
+    expect(identity(seat)?.firstChild?.textContent).toBe("w3");
+    expect(identity(seat)?.getAttribute("title")).toBe("nst-vision-w3");
+    expect(identity(seat)?.querySelector(".team-live-subtitle")?.textContent).toBe("codex · gpt-6.3-astra");
+    expect(identity(legacy)?.firstChild?.textContent).toBe("demo-host-pi");
+    expect(container.querySelector(".team-lead-entry")?.textContent).toBe("demo-lead");
+  });
   it("Lead rows carry no card badge",()=>{
     const lead=member("demo-lead","Lead"),w=member("w");
     const {container}=render(<TeamDynamics {...props([lead,w],{[memberKey(lead)]:report(lead,{activity:act("working")}),[memberKey(w)]:report(w)},

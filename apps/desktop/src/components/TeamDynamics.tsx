@@ -182,7 +182,8 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
     // Collector mode only: the bound card's caption. With the team service the card is the board's doing card.
     const brief=session?.taskCode ? live.briefs[briefKey(session.project,session.taskCode)] : undefined;
     const now=snapshot?.now??Math.floor(Date.now()/1000);
-    const identity=<strong className="team-ai-identity" title={`${display.title} · ${m.tmux.name}`}>{display.title}{display.subtitle&&<small className="team-live-subtitle">{display.subtitle}</small>}</strong>;
+    const seat=compact ? display.title.match(/^.+-(w\d+)$/)?.[1] : undefined;
+    const identity=<strong className="team-ai-identity" title={seat ? display.title : `${display.title} · ${m.tmux.name}`}>{seat ?? display.title}{display.subtitle&&<small className="team-live-subtitle" title={compact ? display.subtitle : undefined}>{display.subtitle}</small>}</strong>;
     const actions=<span className="team-ai-row-actions">
       <Button size="icon-sm" variant="ghost" disabled={!server||busy} aria-label={`打开 · ${display.title}`} title={server?"打开终端":"未找到对应连接"} onClick={e=>{e.preventDefault();e.stopPropagation();if(server)void perform(()=>navigation.onOpen(m,server));}}><ExternalLink size={14}/></Button>
     </span>;
