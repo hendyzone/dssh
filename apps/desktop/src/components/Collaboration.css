@@ -139,7 +139,7 @@
 .team-dynamics .team-compact-card{font-size:11px;color:var(--ui-muted);white-space:nowrap}
 .team-dynamics .team-compact-card.is-roster{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .team-dynamics .team-compact-row>summary .team-ai-identity{flex:1 1 auto}
-@container (max-width:420px){
+@container (max-width:720px){
   /* 卡号与状态共用外层，窄栏把它们分别排进第二行和第一行。 */
   .team-dynamics .team-compact-head{
     grid-template-columns:7px fit-content(30%) minmax(0,1fr) auto auto auto;
