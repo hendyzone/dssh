@@ -157,6 +157,7 @@
     grid-area:2/3/3/-1;flex-direction:row;align-items:center;white-space:nowrap;
   }
   .team-compact-head .team-service-ai>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .team-compact-head .team-service-ai-label{display:none}
   .team-compact-head .team-service-ai small{margin-left:auto}
   .team-compact-head .team-service-ai button{
     display:grid;place-items:center;align-self:center;flex:none;padding:4px;

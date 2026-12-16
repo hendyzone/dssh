@@ -59,7 +59,7 @@ export default function TeamServiceAi({ai, enabled, target, compact = false}: {
   return <span className={`team-service-ai${old ? " is-old" : ""}`} data-ai-view={compact ? "row" : "detail"}>
     {(enabled === false || disabledByService) && <span>AI 摘要未启用</span>}
     {ai ? <><span className="team-service-ai-summary" title={ai.summary}>{ai.summary || "暂无 AI 摘要"}</span>
-      <small title={ai.model ? `摘要由 ${ai.model} 生成` : undefined}>AI 摘要 · {relativeTime(ai.since ?? ai.updatedAt, now)}{old && <b className="team-service-ai-old" title="超过 30 分钟没有更新，可能已过时">旧</b>}</small>
+      <small title={ai.model ? `AI 摘要 · 由 ${ai.model} 生成` : "AI 摘要"}><span className="team-service-ai-label">AI 摘要 · </span>{relativeTime(ai.since ?? ai.updatedAt, now)}{old && <b className="team-service-ai-old" title="超过 30 分钟没有更新，可能已过时">旧</b>}</small>
       {!compact && ai.evidence && <details><summary>AI 摘要依据</summary><pre>{ai.evidence}</pre></details>}
     </> : enabled !== false && !disabledByService && <span>暂无 AI 摘要</span>}
     {target && <button type="button" aria-label={compact ? refreshLabel : undefined} title={compact ? refreshLabel : undefined}

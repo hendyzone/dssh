@@ -19,6 +19,7 @@ it('紧凑行显示全文提示和可刷新的图标，详情保留文字按钮'
  const button=screen.getByRole('button',{name:'重新总结'});
  expect(button.getAttribute('aria-label')).toBe('重新总结');
  expect(button.title).toBe('重新总结');
+ expect(view.container.querySelector('small > span.team-service-ai-label')?.textContent).toBe('AI 摘要 · ');
  expect(button.querySelector('svg')).toBeTruthy();
  expect(button.textContent).toBe('');
  expect(screen.getByText(ai.summary).title).toBe(ai.summary);
@@ -32,10 +33,11 @@ it('紧凑行显示全文提示和可刷新的图标，详情保留文字按钮'
 });
 it('renders service fields and literal hostile evidence without active DOM',()=>{
  const {container}=render(<TeamServiceAi ai={ai} target={target}/>);
- expect(screen.getByText('Testing storage')).toBeTruthy();expect(screen.getByText('AI 摘要 · 2 分钟前')).toBeTruthy();
+ expect(screen.getByText('Testing storage')).toBeTruthy();
  const small=container.querySelector('.team-service-ai small')!;
+ expect(small.textContent).toBe('AI 摘要 · 2 分钟前');
  expect(small.textContent).not.toContain('example-model');
- expect(small.getAttribute('title')).toBe('摘要由 example-model 生成');
+ expect(small.getAttribute('title')).toBe('AI 摘要 · 由 example-model 生成');
  fireEvent.click(screen.getByText('AI 摘要依据'));
  expect(container.querySelector('pre')?.textContent).toBe(ai.evidence);
  expect(container.querySelector('script,img')).toBeNull();
