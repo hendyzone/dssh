@@ -13,6 +13,23 @@ const target={project:'demo',key:'worker@example.invalid',identity:'https://team
 beforeEach(()=>{vi.mocked(invoke).mockReset();vi.useFakeTimers();vi.setSystemTime(new Date('2026-10-25T00:02:00Z'));});
 afterEach(()=>{cleanup();vi.useRealTimers();});
 async function request(){await act(async()=>fireEvent.click(screen.getByRole('button',{name:'重新总结'})));}
+it('紧凑行显示全文提示和可刷新的图标，详情保留文字按钮',async()=>{
+ vi.mocked(invoke).mockResolvedValue({status:429,code:'rate_limited',retry_after:3});
+ const view=render(<TeamServiceAi ai={ai} target={target} compact/>);
+ const button=screen.getByRole('button',{name:'重新总结'});
+ expect(button.getAttribute('aria-label')).toBe('重新总结');
+ expect(button.title).toBe('重新总结');
+ expect(button.querySelector('svg')).toBeTruthy();
+ expect(button.textContent).toBe('');
+ expect(screen.getByText(ai.summary).title).toBe(ai.summary);
+ await request();
+ expect(invoke).toHaveBeenCalledExactlyOnceWith('team_service_ai_refresh',{project:target.project,key:target.key});
+ expect(button.title).toBe('重新总结（3 秒）');
+ expect(button.getAttribute('aria-label')).toBe(button.title);
+ act(()=>vi.advanceTimersByTime(3000));
+ view.rerender(<TeamServiceAi ai={ai} target={target}/>);
+ expect(screen.getByRole('button').textContent).toBe('重新总结');
+});
 it('renders service fields and literal hostile evidence without active DOM',()=>{
  const {container}=render(<TeamServiceAi ai={ai} target={target}/>);
  expect(screen.getByText('Testing storage')).toBeTruthy();expect(screen.getByText('AI 摘要 · 2 分钟前')).toBeTruthy();

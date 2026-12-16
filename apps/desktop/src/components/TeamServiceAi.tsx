@@ -1,3 +1,4 @@
+import {RefreshCw} from "lucide-react";
 import {useEffect, useRef, useState} from "react";
 import {refreshServiceAi} from "../lib/teamService";
 import type {ServiceAi} from "../lib/serviceAi";
@@ -53,16 +54,18 @@ export default function TeamServiceAi({ai, enabled, target, compact = false}: {
     finally { if (epoch === generation.current) { busy.current = false; setPending(false); } }
   };
   // The summary only says what the member is doing; whether it is doing it is the activity chip.
+  const refreshLabel = pending ? "请求中…" : remaining ? `重新总结（${remaining} 秒）` : "重新总结";
   const old = aiIsOld(ai, now);
   return <span className={`team-service-ai${old ? " is-old" : ""}`} data-ai-view={compact ? "row" : "detail"}>
     {(enabled === false || disabledByService) && <span>AI 摘要未启用</span>}
-    {ai ? <><span className="team-service-ai-summary">{ai.summary || "暂无 AI 摘要"}</span>
+    {ai ? <><span className="team-service-ai-summary" title={ai.summary}>{ai.summary || "暂无 AI 摘要"}</span>
       <small title={ai.model ? `摘要由 ${ai.model} 生成` : undefined}>AI 摘要 · {relativeTime(ai.since ?? ai.updatedAt, now)}{old && <b className="team-service-ai-old" title="超过 30 分钟没有更新，可能已过时">旧</b>}</small>
       {!compact && ai.evidence && <details><summary>AI 摘要依据</summary><pre>{ai.evidence}</pre></details>}
     </> : enabled !== false && !disabledByService && <span>暂无 AI 摘要</span>}
-    {target && <button type="button" disabled={pending || remaining > 0 || enabled === false || disabledByService} onClick={event => {event.preventDefault(); event.stopPropagation(); void refresh();}}>
-      {pending ? "请求中…" : remaining ? `重新总结（${remaining} 秒）` : "重新总结"}
+    {target && <button type="button" aria-label={compact ? refreshLabel : undefined} title={compact ? refreshLabel : undefined}
+      disabled={pending || remaining > 0 || enabled === false || disabledByService} onClick={event => {event.preventDefault(); event.stopPropagation(); void refresh();}}>
+      {compact ? <RefreshCw size={12}/> : refreshLabel}
     </button>}
-    {notice && <span role="status">{notice}</span>}
+    {notice && <span role="status" title={compact ? notice : undefined}>{notice}</span>}
   </span>;
 }

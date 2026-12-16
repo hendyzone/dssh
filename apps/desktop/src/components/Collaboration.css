@@ -28,7 +28,7 @@
 .team-toolbar-details{margin:0}
 .team-more-body{display:flex;flex-direction:column;gap:6px;padding:6px 0}
 .team-dynamics{padding:8px;border:1px solid var(--ui-border);border-radius:6px;display:flex;flex-direction:column;gap:6px}
-.team-dynamics{border:0;padding:4px 0}          /* 旧行为：面板里不再套第二层边框 */
+.team-dynamics{container-type:inline-size;border:0;padding:4px 0}          /* 旧行为：面板里不再套第二层边框 */
 .team-dynamics small{font-size:10px;color:var(--ui-muted);font-weight:normal}
 .team-ai-selection{display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto;margin:8px 0}
 .team-ai-selection label{font-size:11px;display:flex;align-items:center;gap:5px}
@@ -139,6 +139,31 @@
 .team-dynamics .team-compact-card{font-size:11px;color:var(--ui-muted);white-space:nowrap}
 .team-dynamics .team-compact-card.is-roster{max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .team-dynamics .team-compact-row>summary .team-ai-identity{flex:1 1 auto}
+@container (max-width:420px){
+  /* 卡号与状态共用外层，窄栏把它们分别排进第二行和第一行。 */
+  .team-dynamics .team-compact-head{
+    grid-template-columns:7px fit-content(30%) minmax(0,1fr) auto auto auto;
+    gap:1px 5px;
+  }
+  .team-compact-head .team-ai-identity{grid-area:1/2/2/4}
+  .team-compact-head .team-compact-state{display:contents}
+  .team-compact-state .team-live-badge{grid-area:1/4}
+  .team-compact-state small{grid-area:1/5}
+  .team-compact-head .team-ai-row-actions{grid-area:1/6}
+  .team-compact-head .team-compact-state :is(.team-card-badge,.team-compact-card){
+    grid-area:2/2;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .team-compact-head .team-service-ai{
+    grid-area:2/3/3/-1;flex-direction:row;align-items:center;white-space:nowrap;
+  }
+  .team-compact-head .team-service-ai>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .team-compact-head .team-service-ai small{margin-left:auto}
+  .team-compact-head .team-service-ai button{
+    display:grid;place-items:center;align-self:center;flex:none;padding:4px;
+    border:0;background:transparent;color:var(--ui-muted);cursor:pointer;
+  }
+  .team-compact-head .team-service-ai button:enabled:hover{color:var(--ui-accent)}
+}
 .team-dynamics .team-live-alert{border-left:3px solid var(--ui-danger,#e06c75);padding-left:7px;
  background:color-mix(in srgb,var(--ui-danger,#e06c75) 7%,transparent)}
 .team-dynamics .team-live-wait-lead{border-left:3px solid #d19a66;padding-left:7px;
