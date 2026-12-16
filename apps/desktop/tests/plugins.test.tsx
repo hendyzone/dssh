@@ -79,6 +79,16 @@ const teamSwitch = () => screen.getByRole("switch", { name: "启用 团队协作
 const quotaSwitch = () => screen.getByRole("switch", { name: "启用 AI 模型额度" }) as HTMLInputElement;
 const teamRail = "团队 · 打开成员终端";
 
+it("已有插件设置但未配置图片预览时默认开启，显式关闭时保持关闭", () => {
+  expect(isPluginEnabled({ plugins: { quota: true } }, "imagePreview")).toBe(true);
+  expect(isPluginEnabled({ plugins: { imagePreview: false } }, "imagePreview")).toBe(false);
+});
+
+it("全新安装时团队协作和模型额度默认关闭", () => {
+  expect(isPluginEnabled(undefined, "team")).toBe(false);
+  expect(isPluginEnabled(undefined, "quota")).toBe(false);
+});
+
 it("keeps a fresh remote tmux workspace free of plugin panels and service startup", async () => {
   render(<App/>);
   await screen.findByTestId("terminal");
@@ -94,7 +104,7 @@ it("keeps a fresh remote tmux workspace free of plugin panels and service startu
   await openSettings();
   expect(teamSwitch().checked).toBe(false);
   expect(quotaSwitch().checked).toBe(false);
-  expect((screen.getByRole("switch", { name: "启用 图片预览" }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole("switch", { name: "启用 图片预览" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.queryByRole("tab", { name: "团队" })).toBeNull();
   expect(vi.mocked(listen).mock.calls.some(([name]) => name.startsWith("team://"))).toBe(false);
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name.startsWith("team_service_"))).toBe(false);

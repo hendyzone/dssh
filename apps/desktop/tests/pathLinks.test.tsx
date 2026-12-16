@@ -171,7 +171,7 @@ const props = {
     server: { id: "server", name: "server", host: "example.com", port: 22, username: "user", authMethod: "password" as const },
   },
   active: true, inputEnabled: true,
-  settings: { themeId: "tokyo-night", fontSize: 14, fontFamily: "monospace" },
+  settings: { themeId: "tokyo-night", fontSize: 14, fontFamily: "monospace", plugins: { imagePreview: false } },
   onBackendReady: vi.fn(),
 };
 

@@ -40,6 +40,7 @@ export function isPluginEnabled(
 ): boolean {
   const explicit = settings?.plugins?.[id];
   if (typeof explicit === "boolean") return explicit;
+  if (id === "imagePreview") return true;
   return id === "team" && (Boolean(hint?.hasActiveTeamRuntime) || hasLegacyTeamConfig());
 }
 
