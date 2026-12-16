@@ -94,6 +94,7 @@ it("keeps a fresh remote tmux workspace free of plugin panels and service startu
   await openSettings();
   expect(teamSwitch().checked).toBe(false);
   expect(quotaSwitch().checked).toBe(false);
+  expect((screen.getByRole("switch", { name: "启用 图片预览" }) as HTMLInputElement).checked).toBe(false);
   expect(screen.queryByRole("tab", { name: "团队" })).toBeNull();
   expect(vi.mocked(listen).mock.calls.some(([name]) => name.startsWith("team://"))).toBe(false);
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name.startsWith("team_service_"))).toBe(false);

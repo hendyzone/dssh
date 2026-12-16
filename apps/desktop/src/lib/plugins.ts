@@ -7,6 +7,7 @@ export const BUILTIN_PLUGINS = [
     panels: ["team", "adventure", "collaboration"] },
   { id: "quota", name: "AI 模型额度", summary: "远端服务器 AI 工具用量与额度统计",
     panels: ["quota"] },
+  { id: "imagePreview", name: "图片预览", summary: "悬停或点击终端里的图片编号与图片路径查看原图", panels: [] },
 ] as const;
 
 function nonempty(value: unknown): boolean {
@@ -42,7 +43,7 @@ export function isPluginEnabled(
   return id === "team" && (Boolean(hint?.hasActiveTeamRuntime) || hasLegacyTeamConfig());
 }
 
-export function enabledPanelIds(flags: Record<PluginId, boolean>): Set<PanelId> {
+export function enabledPanelIds(flags: Partial<Record<PluginId, boolean>>): Set<PanelId> {
   const ids = new Set<PanelId>(["connections", "sftp", "tmux", "forward", "tasks", "changes", "monitor"]);
   for (const { id, panels } of BUILTIN_PLUGINS) {
     if (flags[id]) for (const panel of panels) ids.add(panel);

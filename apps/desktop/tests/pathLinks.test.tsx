@@ -768,3 +768,71 @@ it("stops offering links when the existing view loses its page callback", async 
   expect(await allCandidates(term)).toEqual([]);
   expect(openPage).not.toHaveBeenCalled();
 });
+
+it("图片预览共用路径与编号缓存，关闭时移除匹配且旧链接失效", async () => {
+  const settings = { ...props.settings, plugins: { imagePreview: true } };
+  const { term, openPage, onStateChange, rerender } = await mount({ settings });
+  term.paste = vi.fn();
+  const path = "/tmp/demo.png";
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "sftp_clipboard_image") return path;
+    if (command === "sftp_read_image") return "data:image/png;base64,AAAA";
+  });
+  const png = { type: "image/png", size: 4, arrayBuffer: async () => new ArrayBuffer(4) };
+  fireEvent.paste(term.root.querySelector("canvas"), {
+    clipboardData: { files: [], items: [{ type: png.type, getAsFile: () => png }] },
+  });
+  await waitFor(() => expect(term.paste).toHaveBeenCalledWith(JSON.stringify(path) + " "));
+  await emitOutput(`${path} [Image #1]`);
+  const link = await linkAt(term, path.length + 1);
+  expect(link?.text).toBe("[Image #1]");
+  await act(async () => link!.hover!(true));
+  expect(screen.getByRole("img").getAttribute("alt")).toBe(path);
+  act(() => link!.hover!(false));
+  const file = await linkAt(term, 0);
+  await act(async () => file!.hover!(true));
+  expect(screen.getByRole("img").getAttribute("alt")).toBe(path);
+  expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "sftp_read_image")).toHaveLength(1);
+  await activate(link, {});
+  await activate(link, { ctrlKey: true, detail: 2 });
+  await activate(link, { ctrlKey: true, button: 1 });
+  term.getSelection.mockReturnValueOnce("selection");
+  await activate(link);
+  expect(openPage).not.toHaveBeenCalled();
+  await activate(link, { metaKey: true });
+  expect(openPage).toHaveBeenCalledWith({ kind: "image", path }, "backend");
+  rerender(<TerminalView {...props} onOpenPage={openPage} onStateChange={onStateChange}/>);
+  expect(mocks.instances).toHaveLength(1);
+  expect((await allCandidates(term)).map(candidate => candidate.text)).toEqual([path]);
+  await activate(link);
+  expect(openPage).toHaveBeenCalledTimes(1);
+});
+
+it("热启用后显示原始读取错误，按最近访问顺序保留 20 张缩略图", async () => {
+  const { term, openPage, onStateChange, rerender } = await mount();
+  const reads: string[] = [];
+  mocks.invoke.mockImplementation(async (command: string, args: { path: string }) => {
+    if (command !== "sftp_read_image") return;
+    reads.push(args.path);
+    if (args.path === "/lost.png") throw "远端文件已删除";
+    return "data:image/png;base64,AAAA";
+  });
+  const hover = async (path: string) => {
+    setLine(term, path);
+    const link = await linkAt(term, 1);
+    await act(async () => link!.hover!(true));
+  };
+  await hover("/lost.png");
+  expect(reads).toEqual([]);
+  const settings = { ...props.settings, plugins: { imagePreview: true } };
+  rerender(<TerminalView {...props} settings={settings} onOpenPage={openPage} onStateChange={onStateChange}/>);
+  await hover("/lost.png");
+  expect(screen.getByText("远端文件已删除")).toBeTruthy();
+  for (let i = 0; i < 20; i++) await hover(`/${i}.png`);
+  await hover("/0.png");
+  await hover("/20.png");
+  await hover("/0.png");
+  await hover("/1.png");
+  expect(reads.filter(path => path === "/0.png")).toHaveLength(1);
+  expect(reads.filter(path => path === "/1.png")).toHaveLength(2);
+});

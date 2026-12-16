@@ -68,6 +68,7 @@ export default function SettingsModal({
   const flags = {
     team: teamPluginEnabled ?? settings.plugins?.team ?? true,
     quota: isPluginEnabled(settings, "quota"),
+    imagePreview: isPluginEnabled(settings, "imagePreview"),
   };
   useEffect(() => {
     if (!flags.team && section === "team") setSection("plugins");

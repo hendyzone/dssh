@@ -54,7 +54,7 @@ export interface TabInfo {
   activePane: number;
 }
 
-export type PluginId = "team" | "quota";
+export type PluginId = "team" | "quota" | "imagePreview";
 
 export interface AppSettings {
   plugins?: Partial<Record<PluginId, boolean>>;

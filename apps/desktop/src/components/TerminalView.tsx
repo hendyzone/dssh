@@ -30,6 +30,9 @@ import { createTerminalOutput } from "../lib/terminalOutput";
 import { getTheme } from "../themes";
 import type { AppSettings, SessionInfo } from "../types";
 import { useTaskIndex, type BoardSource, type IndexTask } from "../lib/taskLookup";
+import ImageThumbnail, { type ImageHover } from "./ImageThumbnail";
+import { configureImageRefs, type ImageRefs } from "../lib/imageRefLinks";
+import { isPluginEnabled } from "../lib/plugins";
 import { createTaskLinkProvider } from "../lib/taskLinks";
 import { createPathLinkProvider } from "../lib/pathLinks";
 import { createHttpUrlLinkProvider } from "../lib/httpUrlLinks";
@@ -186,6 +189,13 @@ export default function TerminalView({
       copyBusy.current = false;
     }
   };
+  const previewEnabled = !local && isPluginEnabled(settings, "imagePreview");
+  const imageRefs = useRef<ImageRefs>();
+  const togglePreview = useRef<(enabled: boolean) => void>();
+  const [imageHover, setImageHover] = useState<ImageHover | null>(null);
+  useEffect(() => { togglePreview.current?.(previewEnabled); }, [previewEnabled]);
+  useEffect(() => { if (!active) setImageHover(null); }, [active]);
+
   const imageBusy = useRef(false);
   const pasteImage = async (blob?: Blob) => {
     if (local) { setClipboardError("本地终端暂不支持截图粘贴，请粘贴文本或文件路径。"); return; }
@@ -214,9 +224,10 @@ export default function TerminalView({
       if (
         backendRef.current === target &&
         activeRef.current &&
-        inputEnabledRef.current
+        inputEnabledRef.current && termRef.current
       ) {
-        termRef.current?.paste(JSON.stringify(path) + " ");
+        termRef.current.paste(JSON.stringify(path) + " ");
+        imageRefs.current?.enqueue([path]);
         setClipboardError("截图已上传并插入路径，确认后按回车发送。");
       } else
         setClipboardError("截图已上传：" + path + "（焦点已切换，未插入）");
@@ -249,9 +260,10 @@ export default function TerminalView({
           }));
         }
       }
-      if (backendRef.current === target && activeRef.current && inputEnabledRef.current) {
+      if (backendRef.current === target && activeRef.current && inputEnabledRef.current && termRef.current) {
         // Single-quote paths so spaces, $, backticks and quotes remain literal shell input.
-        termRef.current?.paste(paths.map((path) => "'" + path.replace(/'/g, "'\"'\"'") + "'").join(" ") + " ");
+        termRef.current.paste(paths.map((path) => "'" + path.replace(/'/g, "'\"'\"'") + "'").join(" ") + " ");
+        imageRefs.current?.enqueue(paths);
         setClipboardError("文件已上传并插入路径，确认后按回车发送。");
       } else setClipboardError("文件已上传：" + paths.join("、") + "（焦点已切换，未插入）");
     } catch (reason) {
@@ -511,6 +523,7 @@ export default function TerminalView({
       }
       if (connectionStateRef === next) return;
       connectionStateRef = next;
+      if (next !== "connected") setImageHover(null);
       setConnectionState(next);
       onStateChangeRef.current?.(session.id, next);
     };
@@ -583,20 +596,44 @@ export default function TerminalView({
         // ghostty checks providers in registration order: a path wins over a
         // task code inside it; built-in OSC 8 and URL links keep their priority.
         if (!local && onOpenPageRef.current) {
-          t.registerLinkProvider?.(createPathLinkProvider(t, {
-            generation: () => linkGeneration,
-            enabled: () => !disposed && connectionStateRef === "connected" && !!backendRef.current && !!onOpenPageRef.current,
-            onHover: (target) => { hoveredPathTargetRef.current = target; },
-            onActivate: (target, event) => {
-              // The provider's synchronous enabled check guarantees a live backend.
-              const backend = backendRef.current!;
-              // Match built-in URL links: Ctrl/Cmd is required even in mouse
-              // tracking mode. Plain focus clicks and double-click selection stay local.
-              if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.detail > 1 || t.getSelection()) return;
-              setTaskHover(null);
-              onOpenPageRef.current?.(target, backend);
+          const generation = () => linkGeneration;
+          const enabled = () => !disposed && connectionStateRef === "connected" && !!backendRef.current && !!onOpenPageRef.current;
+          const open = (target: PageTarget, event: MouseEvent) => {
+            if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.detail > 1 || t.getSelection()) return;
+            setTaskHover(null);
+            setImageHover(null);
+            onOpenPageRef.current?.(target, backendRef.current!);
+          };
+          let cache: Map<string, string> | undefined;
+          const hover = (path: string | null) => {
+            if (!cache || !enabled()) return;
+            const rect = root.getBoundingClientRect();
+            const { x, y } = pointerRef.current;
+            setImageHover(path ? { path, sessionId: backendRef.current!, cache, x: rect.left + x, y: rect.top + y } : null);
+          };
+          const paths = createPathLinkProvider(t, {
+            generation, enabled, onActivate: open,
+            onHover: target => {
+              hoveredPathTargetRef.current = target;
+              if (cache) hover(target?.kind === "image" ? target.path : null);
             },
-          }));
+          });
+          const provider = { ...paths };
+          togglePreview.current = enable => {
+            if (enable === !!cache) return;
+            cache = enable ? new Map() : undefined;
+            if (!enable) setImageHover(null);
+            imageRefs.current = configureImageRefs(enable, t, provider, paths, {
+              generation, refs: () => enabled() ? imageRefs.current : undefined,
+              onHover: hover, onActivate: (path, event) => open({ kind: "image", path }, event),
+            });
+          };
+          togglePreview.current(isPluginEnabled(settingsRef.current, "imagePreview"));
+          t.registerLinkProvider?.(provider);
+          cleanups.push(() => {
+            togglePreview.current?.(false);
+            togglePreview.current = undefined;
+          });
         }
         t.registerLinkProvider?.(createHttpUrlLinkProvider(t, {
           generation: () => linkGeneration,
@@ -650,7 +687,10 @@ export default function TerminalView({
       }
       cleanups.push(trackTerminalInputScroll(t, containerRef.current, () =>
         !disposed && activeRef.current && inputEnabledRef.current && connectionStateRef === "connected"));
-      output = createTerminalOutput((data) => t.write(data));
+      output = createTerminalOutput((data) => {
+        t.write(data);
+        imageRefs.current?.afterWrite();
+      });
       cleanups.push(() => output?.dispose());
       cleanups.push(trackTerminalIme(t, containerRef.current, () =>
         !disposed && activeRef.current && inputEnabledRef.current));
@@ -1265,6 +1305,7 @@ export default function TerminalView({
           </Button>
         </div>
       )}
+      {previewEnabled && imageHover && <ImageThumbnail key={imageHover.path} {...imageHover}/>}
       {initError && !termRef.current && (
         <div className="terminal-init-error" role="alert">
           ✗ 终端初始化失败：{initError}
