@@ -12,9 +12,9 @@ export function createImageRefs(term: Pick<Terminal, "rows" | "buffer">) {
   function visibleIds() {
     const buffer = term.buffer.active;
     // ghostty-web 的 baseY 固定为 0，getLine 却从滚动历史首行计数。
-    const cursor = Math.max(0, buffer.length - term.rows) + buffer.cursorY;
+    const end = buffer.length;
     const ids = new Set<number>();
-    for (let y = cursor; y >= Math.max(0, cursor - 5); y--) {
+    for (let y = Math.max(0, end - term.rows); y < end; y++) {
       const line = buffer.getLine(y);
       if (line) for (const match of lineText(line).matchAll(marker)) ids.add(Number(match[1]));
     }
