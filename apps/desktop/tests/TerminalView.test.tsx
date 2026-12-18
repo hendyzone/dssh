@@ -307,6 +307,37 @@ it("keeps double-click copying and refreshes the notice for repeated identical c
   } finally { view.unmount(); vi.useRealTimers(); Reflect.deleteProperty(navigator, "clipboard"); }
 });
 
+it("writes remote OSC 52 clipboard text on the active terminal", async () => {
+  const callbacks = listenToTerminal();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const view = render(<TerminalView {...props} />);
+  try {
+    await settle();
+    const data = callbacks.get("ssh://backend/data")!;
+    const payload = clipboardOsc("tmux 选区");
+    await act(async () => data({ payload }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("tmux 选区");
+    expect(mocks.instances[0].write.mock.calls.flat().join("")).toContain(payload);
+    expect(screen.getByRole("status").textContent).toContain("已复制到本机剪贴板");
+  } finally { view.unmount(); Reflect.deleteProperty(navigator, "clipboard"); }
+});
+
+it("ignores remote OSC 52 clipboard text on a background terminal", async () => {
+  const callbacks = listenToTerminal();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const view = render(<TerminalView {...props} active={false} />);
+  try {
+    await settle();
+    const data = callbacks.get("ssh://backend/data")!;
+    const payload = clipboardOsc("background copy");
+    await act(async () => data({ payload }));
+    expect(writeText).not.toHaveBeenCalled();
+    expect(mocks.instances[0].write.mock.calls.flat().join("")).toContain(payload);
+  } finally { view.unmount(); Reflect.deleteProperty(navigator, "clipboard"); }
+});
+
 it("does not copy empty selections or mouse-tracked terminal clicks", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -409,6 +440,12 @@ it("continues sending protocol replies for background and dialog-covered termina
 });
 
 const statusOsc = (body: string) => `\x1b]7501;${body}\x1b\\`;
+const clipboardOsc = (text: string, terminator = "\x07") => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `\x1b]52;c;${btoa(binary)}${terminator}`;
+};
 const listenToTerminal = () => {
   const callbacks = new Map<string, (event: { payload: any }) => void>();
   mocks.listen.mockImplementation(async (event: string, callback: (event: { payload: any }) => void) => {

@@ -27,6 +27,7 @@ import { trackTerminalInputScroll } from "../lib/terminalInputScroll";
 import { attachTerminalTouch } from "../lib/terminalTouch";
 import { attachTerminalWheel } from "../lib/terminalWheel";
 import { createTerminalOutput } from "../lib/terminalOutput";
+import { createOsc52Scanner } from "../lib/osc52";
 import { getTheme } from "../themes";
 import type { AppSettings, SessionInfo } from "../types";
 import { useTaskIndex, type BoardSource, type IndexTask } from "../lib/taskLookup";
@@ -687,8 +688,12 @@ export default function TerminalView({
       }
       cleanups.push(trackTerminalInputScroll(t, containerRef.current, () =>
         !disposed && activeRef.current && inputEnabledRef.current && connectionStateRef === "connected"));
+      const osc52 = createOsc52Scanner((text) => {
+        if (!disposed && activeRef.current) void writeClipboardText(text);
+      });
       output = createTerminalOutput((data) => {
         t.write(data);
+        osc52.push(data);
         imageRefs.current?.afterWrite();
       });
       cleanups.push(() => output?.dispose());
