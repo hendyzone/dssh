@@ -300,8 +300,8 @@ def ch_opencode_go():
     u = u if isinstance(u, dict) else {}
     out = {"plan": "OpenCode Go 订阅", "account": key_account(key)}
     limit_reached = False
-    windows = (("rolling", "five_hour", 5), ("weekly", "seven_day", 7), ("monthly", "month", 30))
-    for src, prefix, _ in windows:
+    windows = (("rolling", "five_hour"), ("weekly", "seven_day"), ("monthly", "month"))
+    for src, prefix in windows:
         w = u.get(src)
         w = w if isinstance(w, dict) else {}
         pct = w.get("percent")

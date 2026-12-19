@@ -1,26 +1,13 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/quota.json?raw";
-import { parseChannel, parseQuotaReport } from "../src/lib/quota";
-import { failureCode, quotaIssues, quotaPrompt, QUOTA_CONFIG, QUOTA_SCRIPT_URL } from "../src/lib/quotaPrompt";
+import { parseQuotaReport } from "../src/lib/quota";
+import { quotaIssues, quotaPrompt, QUOTA_CONFIG, QUOTA_SCRIPT_URL } from "../src/lib/quotaPrompt";
 
 const report = (proxy: string, channels: Record<string, unknown>) =>
   parseQuotaReport({ meta: { host: "box", proxy, at: "t" }, channels });
 const ok = { ok: true, five_hour_pct: 10 };
 const fail = (code: string | undefined, error: string) => ({ ok: false, error, ...(code ? { code } : {}) });
 const kinds = (input: Parameters<typeof quotaIssues>[0]) => quotaIssues(input).map((i) => [i.kind, i.channels]);
-
-describe("failureCode", () => {
-  it("uses the script's code and infers one for older output", () => {
-    expect(failureCode(parseChannel("x", fail("token_expired", "whatever")))).toBe("token_expired");
-    expect(failureCode(parseChannel("x", fail(undefined, "本机无凭据: auth.json")))).toBe("no_credentials");
-    expect(failureCode(parseChannel("x", fail(undefined, "凭据缺字段/未配置: 'deepseek'")))).toBe("missing_field");
-    expect(failureCode(parseChannel("x", fail(undefined, "access token 已过期，跑一次 claude")))).toBe("token_expired");
-    expect(failureCode(parseChannel("x", fail(undefined, "<urlopen error timed out>  (未设代理)")))).toBe("timeout");
-    expect(failureCode(parseChannel("x", fail(undefined, "HTTP 401: nope")))).toBe("http_401");
-    expect(failureCode(parseChannel("x", fail(undefined, "本机未装 agy")))).toBe("not_installed");
-    expect(failureCode(parseChannel("x", fail(undefined, "boom")))).toBe("error");
-  });
-});
 
 describe("quotaIssues", () => {
   it("is empty when every channel is OK", () => {
@@ -31,6 +18,20 @@ describe("quotaIssues", () => {
     const channels = { claude: fail("network", "<urlopen error unreachable>"), codex: fail("http_403", "HTTP 403"), kimi: ok };
     expect(kinds({ state: "ok", report: report("none", channels) })).toEqual([["proxy", ["claude", "codex"]]]);
     expect(kinds({ state: "ok", report: report("set", channels) })).toEqual([["unreachable", ["claude", "codex"]]]);
+  });
+
+  it("still reports token_expired and network when those are the only failures", () => {
+    const r = report("set", {
+      claude: fail("token_expired", "access token 已过期"),
+      codex: fail("network", "unreachable"),
+    });
+    expect(kinds({ state: "ok", report: r })).toEqual([
+      ["unreachable", ["codex"]],
+      ["token_expired", ["claude"]],
+    ]);
+    const text = quotaPrompt({ state: "ok", report: r });
+    expect(text).toContain("登录令牌已过期（claude）");
+    expect(text).toContain("已设代理，但接口仍连不上或超时（codex）");
   });
 
   it("groups mixed visible failures, most important first", () => {

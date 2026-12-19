@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/quota.json?raw";
 import {
   aggregateQuota,
+  failureCode,
   maskAccount,
   parseChannel,
   parseQuotaReport,
@@ -43,6 +44,20 @@ describe("quotaLevel", () => {
     expect(quotaLevel(25)).toBe("warn");
     expect(quotaLevel(25.1)).toBe("ok");
     expect(quotaLevel(null)).toBe("unknown");
+  });
+});
+
+describe("failureCode", () => {
+  const fail = (code: string | undefined, error: string) => ({ ok: false, error, ...(code ? { code } : {}) });
+  it("uses the script's code and infers one for older output", () => {
+    expect(failureCode(parseChannel("x", fail("token_expired", "whatever")))).toBe("token_expired");
+    expect(failureCode(parseChannel("x", fail(undefined, "本机无凭据: auth.json")))).toBe("no_credentials");
+    expect(failureCode(parseChannel("x", fail(undefined, "凭据缺字段/未配置: 'deepseek'")))).toBe("missing_field");
+    expect(failureCode(parseChannel("x", fail(undefined, "access token 已过期，跑一次 claude")))).toBe("token_expired");
+    expect(failureCode(parseChannel("x", fail(undefined, "<urlopen error timed out>  (未设代理)")))).toBe("timeout");
+    expect(failureCode(parseChannel("x", fail(undefined, "HTTP 401: nope")))).toBe("http_401");
+    expect(failureCode(parseChannel("x", fail(undefined, "本机未装 agy")))).toBe("not_installed");
+    expect(failureCode(parseChannel("x", fail(undefined, "boom")))).toBe("error");
   });
 });
 

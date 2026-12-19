@@ -4,7 +4,6 @@
  * run the script once and report. Built only from the parsed report: no credentials, no accounts.
  */
 import { failureCode, type QuotaReport } from "./quota";
-export { failureCode };
 
 export const QUOTA_SCRIPT_URL =
   "https://raw.githubusercontent.com/hendyzone/dssh/main/tools/model-quota/model-quota.py";
@@ -18,11 +17,8 @@ export type QuotaPromptInput =
 export type IssueKind =
   | "no_python"
   | "proxy"
-  | "not_configured"
   | "token_expired"
-  | "no_credentials"
   | "not_installed"
-  | "unauthorized"
   | "unreachable"
   | "other"
   | "exec";
@@ -36,16 +32,6 @@ export interface QuotaIssue {
   /** One line: how to fix it. */
   fix: string;
 }
-
-const LOGIN: Record<string, string> = {
-  claude: "运行 claude 并按提示登录（/login）",
-  codex: "运行 codex login",
-  cursor: "运行 cursor-agent login",
-  agy: "安装并登录 Antigravity CLI（agy）",
-  kimi: "在 pi 里配置 kimi-coding 的 API key（写入 ~/.pi/agent/auth.json）",
-  deepseek: "在 pi 里配置 deepseek 的 API key（写入 ~/.pi/agent/auth.json）",
-  tokenline: "在 pi 里配置 tokenline 的 API key（写入 ~/.pi/agent/auth.json）",
-};
 
 const REFRESH: Record<string, string> = {
   claude: "启动一次 claude（交互界面打开后即可退出），它会自己刷新令牌",
@@ -85,11 +71,8 @@ export function quotaIssues(input: QuotaPromptInput): QuotaIssue[] {
   for (const channel of failed) {
     const code = failureCode(channel);
     if (NETWORK.has(code)) add(noProxy ? "proxy" : "unreachable", channel.name);
-    else if (code === "not_configured") add("not_configured", channel.name);
     else if (code === "token_expired") add("token_expired", channel.name);
-    else if (code === "no_credentials" || code === "missing_field") add("no_credentials", channel.name);
     else if (code === "not_installed") add("not_installed", channel.name);
-    else if (code === "http_401") add("unauthorized", channel.name);
     else add("other", channel.name);
   }
   const list = (names: string[]) => names.join("、");
@@ -110,33 +93,12 @@ export function quotaIssues(input: QuotaPromptInput): QuotaIssue[] {
     problem: `已设代理，但接口仍连不上或超时（${list(unreachable)}）`,
     fix: `检查 ${QUOTA_CONFIG} 或环境变量里的代理是否在运行、能否访问这些接口（curl -x <代理> -sI <接口域名>）；代理换过地址就更新配置`,
   });
-  const notConfigured = by.get("not_configured");
-  if (notConfigured) issues.push({
-    kind: "not_configured",
-    channels: notConfigured,
-    problem: "tokenline 中转地址未配置，该通道被跳过",
-    fix: `如果这台机用 tokenline（new-api 中转），在 ${QUOTA_CONFIG} 写一行 tokenline_base = <中转站地址>（可参考 ~/.pi/agent/models.json 里 tokenline provider 的 baseUrl，去掉末尾 /v1）；不用就忽略`,
-  });
   const expired = by.get("token_expired");
   if (expired) issues.push({
     kind: "token_expired",
     channels: expired,
     problem: `登录令牌已过期（${list(expired)}）`,
     fix: `${steps(expired, REFRESH, "启动一次对应工具让它自己刷新令牌")}。不要手工调用刷新接口或改写凭据文件`,
-  });
-  const unauthorized = by.get("unauthorized");
-  if (unauthorized) issues.push({
-    kind: "unauthorized",
-    channels: unauthorized,
-    problem: `接口拒绝了当前凭据（HTTP 401：${list(unauthorized)}）`,
-    fix: `${steps(unauthorized, LOGIN, "重新登录对应工具")}，重新登录后再查`,
-  });
-  const missing = by.get("no_credentials");
-  if (missing) issues.push({
-    kind: "no_credentials",
-    channels: missing,
-    problem: `本机没有这些工具的登录凭据（${list(missing)}）`,
-    fix: `这台机要用哪个就登录哪个——${steps(missing, LOGIN, "登录对应工具")}；不在这台机用的通道无需处理`,
   });
   const notInstalled = by.get("not_installed");
   if (notInstalled) issues.push({
