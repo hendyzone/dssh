@@ -17,7 +17,6 @@ export type QuotaPromptInput =
 export type IssueKind =
   | "no_python"
   | "proxy"
-  | "token_expired"
   | "not_installed"
   | "unreachable"
   | "other"
@@ -32,12 +31,6 @@ export interface QuotaIssue {
   /** One line: how to fix it. */
   fix: string;
 }
-
-const REFRESH: Record<string, string> = {
-  claude: "启动一次 claude（交互界面打开后即可退出），它会自己刷新令牌",
-  codex: "启动一次 codex，它会自己刷新令牌；仍失败就 codex login 重新登录",
-  cursor: "运行 cursor-agent login 重新登录",
-};
 
 /** agy is several independent pools; one exhausted pool does not make the channel unusable. */
 const AGY_POOLS_HINT =
@@ -71,13 +64,10 @@ export function quotaIssues(input: QuotaPromptInput): QuotaIssue[] {
   for (const channel of failed) {
     const code = failureCode(channel);
     if (NETWORK.has(code)) add(noProxy ? "proxy" : "unreachable", channel.name);
-    else if (code === "token_expired") add("token_expired", channel.name);
     else if (code === "not_installed") add("not_installed", channel.name);
     else add("other", channel.name);
   }
   const list = (names: string[]) => names.join("、");
-  const steps = (names: string[], table: Record<string, string>, fallback: string) =>
-    names.map((n) => `${n}：${table[n] ?? fallback}`).join("；");
   const issues: QuotaIssue[] = [];
   const proxy = by.get("proxy");
   if (proxy) issues.push({
@@ -92,13 +82,6 @@ export function quotaIssues(input: QuotaPromptInput): QuotaIssue[] {
     channels: unreachable,
     problem: `已设代理，但接口仍连不上或超时（${list(unreachable)}）`,
     fix: `检查 ${QUOTA_CONFIG} 或环境变量里的代理是否在运行、能否访问这些接口（curl -x <代理> -sI <接口域名>）；代理换过地址就更新配置`,
-  });
-  const expired = by.get("token_expired");
-  if (expired) issues.push({
-    kind: "token_expired",
-    channels: expired,
-    problem: `登录令牌已过期（${list(expired)}）`,
-    fix: `${steps(expired, REFRESH, "启动一次对应工具让它自己刷新令牌")}。不要手工调用刷新接口或改写凭据文件`,
   });
   const notInstalled = by.get("not_installed");
   if (notInstalled) issues.push({

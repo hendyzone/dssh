@@ -281,6 +281,42 @@ class ChannelTests(Base):
         self.write(".gemini/antigravity-cli/antigravity-oauth-token", {"id_token": jwt({"email": "someone@example.com"})})
         self.assertEqual(self.mq._agy_account(), "so…@example.com")
 
+    def test_agy_account_reads_new_id_token_email_and_falls_back_to_id_token(self):
+        self.write(".gemini/antigravity-cli/antigravity-oauth-token",
+                   {"auth_method": "oauth", "id_token_email": "newuser@example.com", "token": "secret-token"})
+        self.assertEqual(self.mq._agy_account(), "ne…@example.com")
+        # Old format without id_token_email still works.
+        self.write(".gemini/antigravity-cli/antigravity-oauth-token", {"id_token": jwt({"email": "olduser@example.com"})})
+        self.assertEqual(self.mq._agy_account(), "ol…@example.com")
+        self.write(".gemini/antigravity-cli/antigravity-oauth-token", {"token": "opaque"})
+        self.assertIsNone(self.mq._agy_account())
+        self.write(".gemini/antigravity-cli/antigravity-oauth-token", {"id_token_email": "mail@example.com", "id_token": jwt({"email": "old@example.com"})})
+        self.assertEqual(self.mq._agy_account(), "ma…@example.com")
+
+    def test_machine_hash_is_hashed_and_missing_is_omitted(self):
+        mid = self.write("machine-id", "0123456789abcdef0123456789abcdef\n")
+        dbus = self.write("dbus-id", "should-not-be-used")
+        self.assertEqual(self.mq.machine_hash([str(mid), str(dbus)]),
+                         "m-" + self.mq.hashlib.sha256(b"0123456789abcdef0123456789abcdef").hexdigest()[:12])
+        self.mq.MACHINE_ID_FILES = [str(pathlib.Path(self.home) / "missing"), str(dbus)]
+        self.assertEqual(self.mq.machine_hash(),
+                         "m-" + self.mq.hashlib.sha256(b"should-not-be-used").hexdigest()[:12])
+        self.mq.MACHINE_ID_FILES = [str(pathlib.Path(self.home) / "missing-1"), str(pathlib.Path(self.home) / "missing-2")]
+        self.assertIsNone(self.mq.machine_hash())
+        self.mq.CHANNELS = [("deepseek", self.mq.ch_deepseek)]
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.mq.main(["--json"])
+        data = json.loads(buf.getvalue())
+        self.assertNotIn("machine", data["meta"])
+        self.mq.MACHINE_ID_FILES = [str(mid)]
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.mq.main(["--json"])
+        data = json.loads(buf.getvalue())
+        self.assertRegex(data["meta"]["machine"], r"^m-[0-9a-f]{12}$")
+        self.assertNotIn("0123456789abcdef0123456789abcdef", buf.getvalue())
+
     def test_agy_not_installed(self):
         with mock.patch("shutil.which", return_value=None):
             r = self.mq.collect([("agy", self.mq.ch_agy)])["agy"]

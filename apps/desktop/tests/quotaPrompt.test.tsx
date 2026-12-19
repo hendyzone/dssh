@@ -20,35 +20,29 @@ describe("quotaIssues", () => {
     expect(kinds({ state: "ok", report: report("set", channels) })).toEqual([["unreachable", ["claude", "codex"]]]);
   });
 
-  it("still reports token_expired and network when those are the only failures", () => {
-    const r = report("set", {
-      claude: fail("token_expired", "access token 已过期"),
-      codex: fail("network", "unreachable"),
-    });
-    expect(kinds({ state: "ok", report: r })).toEqual([
-      ["unreachable", ["codex"]],
-      ["token_expired", ["claude"]],
-    ]);
-    const text = quotaPrompt({ state: "ok", report: r });
-    expect(text).toContain("登录令牌已过期（claude）");
-    expect(text).toContain("已设代理，但接口仍连不上或超时（codex）");
-  });
-
   it("groups mixed visible failures, most important first", () => {
     const issues = quotaIssues({ state: "ok", report: report("none", {
-      claude: fail("token_expired", "access token 已过期"),
       codex: fail("timeout", "超时"),
       x: fail("error", "odd failure for bob@example.com"),
     }) });
     expect(issues.map((i) => i.kind)).toEqual([
-      "proxy", "token_expired", "other",
+      "proxy", "other",
     ]);
-    expect(issues.find((i) => i.kind === "token_expired")!.channels).toEqual(["claude"]);
-    expect(issues.find((i) => i.kind === "token_expired")!.fix).toContain("启动一次 claude");
     expect(issues.find((i) => i.kind === "proxy")!.fix).toContain(`${QUOTA_CONFIG} 写一行 proxy =`);
     const other = issues.find((i) => i.kind === "other")!;
     expect(other.problem).toContain("<账号>");
     expect(other.problem).not.toContain("example.com");
+  });
+
+  it("does not mention token_expired channels in issues or the copied prompt", () => {
+    const hidden = report("set", {
+      claude: fail("token_expired", "access token 已过期"),
+      codex: fail("network", "unreachable"),
+    });
+    expect(kinds({ state: "ok", report: hidden })).toEqual([["unreachable", ["codex"]]]);
+    const text = quotaPrompt({ state: "ok", report: hidden });
+    expect(text).not.toContain("登录令牌已过期");
+    expect(text).not.toContain("claude");
   });
 
   it("does not mention hidden inactive channels in issues or the copied prompt", () => {
@@ -89,11 +83,10 @@ describe("quotaPrompt", () => {
 
   it("lists this server's problems with fixes and ends with a self-check", () => {
     const text = quotaPrompt({ state: "ok", report: report("none", {
-      codex: fail("network", "unreachable"), claude: fail("token_expired", "access token 已过期"),
+      codex: fail("network", "unreachable"), x: fail("error", "其他错误"),
     }) });
     expect(text).toContain("1. 问题：未设代理");
-    expect(text).toContain("2. 问题：登录令牌已过期（claude）");
-    expect(text).toContain("启动一次 claude");
+    expect(text).toContain("2. 问题：其他错误（x");
     expect(text).toMatch(/--json[\s\S]*确认各通道 ok 为 true/);
     expect(text).toContain("不要打印、复制或回显任何令牌");
   });
@@ -101,7 +94,7 @@ describe("quotaPrompt", () => {
   it("never carries credentials or accounts from the report", () => {
     const text = quotaPrompt({ state: "ok", report: parseQuotaReport(fixture) });
     expect(text).not.toMatch(/@example\.com|abcdefghijklmnop|alice|sk-/);
-    expect(text).toContain("登录令牌已过期（claude）");
+    expect(text).not.toContain("登录令牌已过期");
   });
 
   it("asks for agy to be reported per pool rather than as one exhausted channel", () => {

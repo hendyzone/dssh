@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/quota.json?raw";
 import {
   aggregateQuota,
+  dedupeByEndpoint,
+  dedupeByMachine,
   failureCode,
   maskAccount,
   parseChannel,
@@ -84,9 +86,9 @@ describe("parseQuotaReport", () => {
     expect(report.host).toBe("example-host");
     expect(report.proxy).toBe("set");
     expect(report.channels.map((c) => c.name)).toEqual([
-      "tokenline", "kimi", "deepseek", "opencode-go", "claude", "codex", "cursor", "agy",
+      "tokenline", "kimi", "deepseek", "opencode-go", "codex", "cursor", "agy",
     ]);
-    expect(report.inactive).toEqual([]);
+    expect(report.inactive).toEqual(["claude"]);
   });
 
   it("converts used% channels to remaining", () => {
@@ -136,9 +138,11 @@ describe("parseQuotaReport", () => {
   });
 
   it("keeps FAIL reasons but scrubs accounts, tokens and home paths", () => {
-    const fail = channel(report, "claude");
-    expect(fail).toMatchObject({ ok: false, code: "token_expired", level: "fail", windows: [] });
-    expect(fail.error).toContain("access token 已过期");
+    const fail = parseChannel("claude", {
+      ok: false, code: "error",
+      error: "failed for user@example.com, Bearer abcdefghijklmnopqrstuv, /home/alice/.claude/.credentials.json",
+    });
+    expect(fail).toMatchObject({ ok: false, code: "error", level: "fail", windows: [] });
     expect(fail.error).not.toContain("user@");
     expect(fail.error).toContain("u…@example.com");
     expect(fail.error).not.toContain("abcdefghijklmnop");
@@ -265,7 +269,7 @@ describe("maskAccount / scrubReason", () => {
 });
 
 describe("hidden inactive channels", () => {
-  it("drops the four never-configured codes into inactive and keeps other FAILs", () => {
+  it("drops the never-configured and token_expired codes into inactive and keeps other FAILs", () => {
     const report = parseQuotaReport({ channels: {
       tokenline: { ok: false, code: "not_configured", error: "未配置 tokenline_base" },
       cursor: { ok: false, code: "no_credentials", error: "本机无凭据: auth.json" },
@@ -273,14 +277,14 @@ describe("hidden inactive channels", () => {
       kimi: { ok: false, code: "http_401", error: "HTTP 401" },
       codex: { ok: false, code: "network", error: "unreachable" },
       agy: { ok: false, code: "timeout", error: "超时" },
-      claude: { ok: true, five_hour_pct: 10 },
+      claude: { ok: false, code: "token_expired", error: "access token 已过期" },
     } });
-    expect(report.channels.map((c) => c.name)).toEqual(["codex", "agy", "claude"]);
-    expect(report.inactive).toEqual(["tokenline", "cursor", "deepseek", "kimi"]);
+    expect(report.channels.map((c) => c.name)).toEqual(["codex", "agy"]);
+    expect(report.inactive).toEqual(["tokenline", "cursor", "deepseek", "kimi", "claude"]);
     const { channels, failures } = aggregateQuota([
       { server: "s1", name: "box", fetchedAt: 1, state: "ok", report },
     ]);
-    expect(channels.map((c) => c.name)).toEqual(["claude"]);
+    expect(channels.map((c) => c.name)).toEqual([]);
     expect(failures.map((f) => f.channel)).toEqual(["codex", "agy"]);
   });
 
@@ -303,6 +307,51 @@ describe("hidden inactive channels", () => {
     } });
     expect(report.inactive).toEqual(["tokenline", "cursor", "deepseek", "kimi"]);
     expect(report.channels.map((c) => c.name)).toEqual(["codex"]);
+  });
+});
+
+describe("dedupeByEndpoint", () => {
+  const ep = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, name: id, host: "box.local", port: 22, username: "deng", ...extra,
+  });
+
+  it("queries the same host/port/username only once and prefers the connection with an open pane", () => {
+    expect(dedupeByEndpoint([
+      ep("a"),
+      ep("b", { host: "OTHER.local", port: 2222 }),
+      ep("c", { sessionId: "ssh-c" }),
+      ep("d", { username: "other" }),
+    ]).map((s) => s.id)).toEqual(["c", "b", "d"]);
+    expect(dedupeByEndpoint([ep("a", { sessionId: "ssh-a" }), ep("b", { sessionId: "ssh-b" })])
+      .map((s) => s.id)).toEqual(["a"]);
+  });
+});
+
+describe("dedupeByMachine", () => {
+  const reportWith = (channels: Record<string, unknown>, machine?: string) =>
+    parseQuotaReport({ meta: { proxy: "set", ...(machine ? { machine } : {}) }, channels });
+  const input = (server: string, fetchedAt: number, machine: string | undefined, channels: Record<string, unknown>) =>
+    ({ server, name: server, fetchedAt, state: "ok" as const, report: reportWith(channels, machine) });
+
+  it("keeps only the newest report per machine and keeps the first server name", () => {
+    const kept = dedupeByMachine([
+      input("s1", 100, "m-aaaa", { cursor: { ok: true, total_pct: 10 } }),
+      input("s2", 300, "m-aaaa", { cursor: { ok: true, total_pct: 40 } }),
+      input("s3", 200, "m-bbbb", { cursor: { ok: true, total_pct: 20 } }),
+    ]);
+    expect(kept.map((item) => [item.server, item.name, item.fetchedAt])).toEqual([
+      ["s1", "s1", 300],
+      ["s3", "s3", 200],
+    ]);
+    expect(kept[0].report?.channels[0].windows[0].leftPct).toBe(60);
+  });
+
+  it("leaves reports without a machine id alone", () => {
+    const kept = dedupeByMachine([
+      input("s1", 100, undefined, { cursor: { ok: true, total_pct: 10 } }),
+      input("s2", 200, undefined, { cursor: { ok: true, total_pct: 20 } }),
+    ]);
+    expect(kept.map((item) => item.server)).toEqual(["s1", "s2"]);
   });
 });
 

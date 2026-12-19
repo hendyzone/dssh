@@ -423,9 +423,20 @@ def mask_email(e):
 
 
 def _agy_account():
-    """agy login account (middle masked), taken from the email claim of agy's id_token only."""
+    """agy login account (middle masked): prefer id_token_email, fall back to the id_token email claim."""
     try:
-        t = jload("~/.gemini/antigravity-cli/antigravity-oauth-token")["id_token"]
+        d = jload("~/.gemini/antigravity-cli/antigravity-oauth-token")
+    except Exception:
+        return None
+    if not isinstance(d, dict):
+        return None
+    email = d.get("id_token_email")
+    if isinstance(email, str) and email:
+        masked = mask_email(email)
+        if masked:
+            return masked
+    try:
+        t = d["id_token"]
         pl = t.split(".")[1]
         pl += "=" * (-len(pl) % 4)
         return mask_email(json.loads(base64.urlsafe_b64decode(pl)).get("email") or "")
@@ -554,6 +565,22 @@ def render_text(meta, results):
     return "\n".join(lines)
 
 
+MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
+
+
+def machine_hash(files=None):
+    """Stable non-reversible machine id (hash prefix only, never the raw machine-id)."""
+    for p in files or MACHINE_ID_FILES:
+        try:
+            with open(p, encoding="utf-8") as f:
+                raw = f.read().strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if raw:
+            return "m-" + hashlib.sha256(raw.encode()).hexdigest()[:12]
+    return None
+
+
 def main(argv=None):
     opts = setup(sys.argv[1:] if argv is None else argv)
     if opts.get("version"):
@@ -566,6 +593,9 @@ def main(argv=None):
             "at": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
             "tool": "model-quota", "version": VERSION,
             "tokenline_base": "set" if TL_BASE else "none"}
+    mh = machine_hash()
+    if mh:
+        meta["machine"] = mh
     if opts["json"]:
         print(json.dumps({"meta": meta, "channels": results}, ensure_ascii=False, indent=1))
     else:
