@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 it("renders channels as remaining percent with colours, reasons and masked accounts", async () => {
-  const { container } = render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
   expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-1" });
   const row = (name: string) => container.querySelector(`[data-channel="${name}"]`) as HTMLElement;
@@ -39,21 +39,25 @@ it("renders channels as remaining percent with colours, reasons and masked accou
     within(row("agy")).getByRole("meter", { name: `agy ${label} 剩余` }).firstElementChild!.className;
   expect(fill("Claude/GPT · 每周")).toContain("quota-fill-danger");
   expect(fill("Gemini · 每周")).toContain("quota-fill-ok");
-  // A 0% bar has no visible fill, so the row's value carries the red too.
   expect(within(row("agy")).getByText("0%").className).toContain("quota-value-danger");
   expect(within(row("agy")).getByText("80%").className).not.toContain("quota-value-danger");
   expect(within(row("agy")).getByText("10-21 06:03 重置")).toBeTruthy();
+  expect(within(row("agy")).getByText(/server-a/)).toBeTruthy();
   expect(row("kimi").className).toContain("quota-warn");
   expect(within(row("kimi")).getByText("未知")).toBeTruthy();
   expect(row("codex").className).toContain("quota-ok");
-  expect(within(row("agy")).getByText("Claude/GPT · 每周")).toBeTruthy();
-  expect(within(row("agy")).getByText(/账号 a…@example\.com/)).toBeTruthy();
-  expect(row("claude").className).toContain("quota-fail");
-  expect(within(row("claude")).getByText("FAIL")).toBeTruthy();
-  expect(row("claude").textContent).toContain("access token 已过期");
+  expect(row("claude")).toBeNull();
+  const exceptions = screen.getByRole("region", { name: "异常" });
+  expect(exceptions.textContent).toContain("server-a · claude：access token 已过期");
   expect(container.textContent).not.toContain("alice");
   expect(container.textContent).not.toContain("user@example.com");
   expect(within(row("deepseek")).getByText("余额 100.00 CNY")).toBeTruthy();
+  // OpenCode Go: all three windows draw a bar with Chinese labels.
+  const opencode = row("opencode-go");
+  for (const label of ["5 小时", "每周", "每月"]) {
+    expect(within(opencode).getByRole("meter", { name: `opencode-go ${label} 剩余` })).toBeTruthy();
+    expect(within(opencode).getByText(label)).toBeTruthy();
+  }
 });
 
 it("paints a multi-pool card red only when every pool is exhausted", async () => {
@@ -65,48 +69,98 @@ it("paints a multi-pool card red only when every pool is exhausted", async () =>
     claude: { ok: true, five_hour_pct: 50, seven_day_pct: 93 },
   } });
   vi.mocked(invoke).mockResolvedValue({ kind: "ok", body });
-  const { container } = render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
   const row = (name: string) => container.querySelector(`[data-channel="${name}"]`) as HTMLElement;
   expect(row("agy").className).toContain("quota-danger");
   expect(within(row("agy")).getByText("Gemini 8% · Claude/GPT 0%")).toBeTruthy();
-  // Single-pool channel is unchanged: 剩 X% of the lowest window, coloured by it.
   expect(row("claude").className).toContain("quota-danger");
   expect(within(row("claude")).getByText("剩 7%")).toBeTruthy();
 });
 
-it("explains a server without python3 and shows failures without raw output", async () => {
+it("explains whole-server failures and channel failures in the exceptions section", async () => {
   vi.mocked(invoke).mockResolvedValueOnce({ kind: "noPython" });
-  render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
-  expect(screen.getByRole("status").textContent).toContain("没有 python3");
+  expect(container.textContent).toContain("server-a：没有 python3，无法运行额度脚本");
+
   vi.mocked(invoke).mockResolvedValueOnce({ kind: "failed", message: "额度脚本运行失败（退出码 1）" });
   fireEvent.click(screen.getByLabelText("刷新额度"));
   await flush();
-  expect(screen.getByRole("alert").textContent).toBe("额度脚本运行失败（退出码 1）");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a：额度脚本运行失败（退出码 1）");
+
   vi.mocked(invoke).mockRejectedValueOnce("额度查询超时");
   fireEvent.click(screen.getByLabelText("刷新额度"));
   await flush();
-  expect(screen.getByRole("alert").textContent).toBe("额度查询超时");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a：额度查询超时");
+
   vi.mocked(invoke).mockResolvedValueOnce({ kind: "ok", body: "not json" });
   fireEvent.click(screen.getByLabelText("刷新额度"));
   await flush();
-  expect(screen.getByRole("alert").textContent).toBe("额度脚本输出不是 JSON");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a：额度脚本输出不是 JSON");
 });
 
-it("copies a setup prompt for the server and confirms with 已复制", async () => {
+it("merges the same account across servers into one card and shows the server count", async () => {
+  const body = (pct: number, reset: string) => JSON.stringify({ meta: { proxy: "set" }, channels: {
+    kimi: { ok: true, account: "key-aaaaaaaaaaaa", week_used_pct: pct, week_reset: reset },
+  } });
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const sessionId = (args as { sessionId: string }).sessionId;
+    return { kind: "ok", body: sessionId === "ssh-1" ? body(10, "10-22 01:00") : body(40, "10-22 02:00") };
+  });
+  const { container } = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  await flush();
+  expect(screen.queryByLabelText("服务器")).toBeNull();
+  expect(container.textContent).toContain("2 台服务器");
+  const row = container.querySelector('[data-channel="kimi"]') as HTMLElement;
+  expect(row).toBeTruthy();
+  expect(within(row).getByText("2 台：server-a、server-b")).toBeTruthy();
+  // The newer server's data wins: 40% used -> 60% left.
+  expect(within(row).getByText("60%")).toBeTruthy();
+  expect(within(row).getByText("10-22 02:00 重置")).toBeTruthy();
+});
+
+it("splits two accounts of the same channel into cards and labels each with its account", async () => {
+  const body = (account: string) => JSON.stringify({ meta: { proxy: "set" }, channels: {
+    kimi: { ok: true, account, five_hour_pct: 10 },
+  } });
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const sessionId = (args as { sessionId: string }).sessionId;
+    return { kind: "ok", body: body(sessionId === "ssh-1" ? "key-111111111111" : "key-222222222222") };
+  });
+  const { container } = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  await flush();
+  const rows = [...container.querySelectorAll('[data-channel="kimi"]')] as HTMLElement[];
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("Key 1111")).toBeTruthy();
+  expect(within(rows[1]).getByText("Key 2222")).toBeTruthy();
+});
+
+it("shows only failing servers' prompts in the exceptions section and marks missing proxy", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  const failing = JSON.stringify({ meta: { proxy: "none" }, channels: {
+    claude: { ok: false, code: "token_expired", error: "access token 已过期" },
+  } });
+  const healthy = JSON.stringify({ meta: { proxy: "set" }, channels: {
+    kimi: { ok: true, five_hour_pct: 10 },
+  } });
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const sessionId = (args as { sessionId: string }).sessionId;
+    return { kind: "ok", body: sessionId === "ssh-1" ? failing : healthy };
+  });
+  const { container } = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
   await flush();
+  const failures = screen.getByRole("region", { name: "异常" });
+  expect(failures.textContent).toContain("server-a · claude：access token 已过期");
+  expect(failures.textContent).toContain("未设代理");
+  expect(screen.queryByLabelText("复制 server-b 的额度提示词")).toBeNull();
   const button = screen.getByLabelText("复制 server-a 的额度提示词");
-  expect(button.textContent).toContain("复制提示词");
   fireEvent.click(button);
   await flush();
   expect(writeText).toHaveBeenCalledTimes(1);
   const prompt = writeText.mock.calls[0][0] as string;
   expect(prompt).toContain("登录令牌已过期（claude）");
-  expect(prompt).toContain("令牌已过期");
   expect(prompt).not.toContain("example.com");
   expect(prompt).not.toContain("abcdefghijklmnop");
   expect(button.textContent).toContain("已复制");
@@ -116,30 +170,48 @@ it("copies a setup prompt for the server and confirms with 已复制", async () 
   fireEvent.click(button);
   await flush();
   expect(screen.getByRole("alert").textContent).toContain("复制失败");
-  expect((screen.getByLabelText("server-a 的额度提示词") as HTMLTextAreaElement).value).toBe(prompt);
+  expect(container.textContent).toContain("server-a");
+});
+
+it("shows an empty state when every channel is hidden", async () => {
+  const body = JSON.stringify({ meta: { proxy: "set" }, channels: {
+    tokenline: { ok: false, code: "not_configured", error: "未配置 tokenline_base" },
+    cursor: { ok: false, code: "no_credentials", error: "本机无凭据: auth.json" },
+    deepseek: { ok: false, code: "missing_field", error: "凭据缺字段" },
+    kimi: { ok: false, code: "http_401", error: "HTTP 401" },
+  } });
+  vi.mocked(invoke).mockResolvedValue({ kind: "ok", body });
+  const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
+  await flush();
+  expect(container.textContent).toContain("已连接的服务器没有可查的额度通道");
+  expect(container.querySelector("[data-channel]")).toBeNull();
+  expect(screen.queryByRole("region", { name: "异常" })).toBeNull();
+});
+
+it("asks to connect a server when none are given", async () => {
+  const { container } = render(<QuotaPanel servers={[]} visible onClose={() => {}} />);
+  await flush();
+  expect(container.textContent).toContain("连接服务器后查看额度。");
 });
 
 it("polls every five minutes only while visible and stops on unmount", async () => {
-  const view = render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  const view = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
   expect(invoke).toHaveBeenCalledTimes(1);
   await advance(4 * 60_000);
   expect(invoke).toHaveBeenCalledTimes(1);
   await advance(60_000);
   expect(invoke).toHaveBeenCalledTimes(2);
-  // Window hidden: no queries even after the result is stale.
   setHidden(true);
   await advance(11 * 60_000);
   expect(invoke).toHaveBeenCalledTimes(2);
-  // Back in view with a stale result: one query right away.
   setHidden(false);
   await flush();
   expect(invoke).toHaveBeenCalledTimes(3);
-  // Tab not active: no polling.
-  view.rerender(<QuotaPanel servers={one} currentId="s1" visible={false} onClose={() => {}} />);
+  view.rerender(<QuotaPanel servers={one} visible={false} onClose={() => {}} />);
   await advance(11 * 60_000);
   expect(invoke).toHaveBeenCalledTimes(3);
-  view.rerender(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  view.rerender(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
   expect(invoke).toHaveBeenCalledTimes(4);
   view.unmount();
@@ -149,27 +221,11 @@ it("polls every five minutes only while visible and stops on unmount", async () 
 });
 
 it("reuses a fresh result when the panel is reopened", async () => {
-  const first = render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  const first = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
   first.unmount();
-  render(<QuotaPanel servers={one} currentId="s1" visible onClose={() => {}} />);
+  render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(screen.getByText(/更新于/)).toBeTruthy();
-});
-
-it("switches servers, shows them side by side and flags shared accounts", async () => {
-  const { container } = render(<QuotaPanel servers={two} currentId="s1" visible onClose={() => {}} />);
-  await flush();
-  expect(invoke).toHaveBeenCalledTimes(1);
-  fireEvent.change(screen.getByLabelText("服务器"), { target: { value: "s2" } });
-  await flush();
-  expect(invoke).toHaveBeenLastCalledWith("quota_fetch", { sessionId: "ssh-2" });
-  expect(screen.getByLabelText("server-b 额度")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("服务器"), { target: { value: "__all__" } });
-  await flush();
-  expect(invoke).toHaveBeenCalledTimes(2);
-  expect(container.querySelectorAll(".quota-server")).toHaveLength(2);
-  const agy = within(screen.getByLabelText("server-a 额度")).getByText(/共用/);
-  expect(agy.textContent).toContain("与 server-b · agy 共用");
 });

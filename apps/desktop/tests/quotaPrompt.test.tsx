@@ -33,27 +33,37 @@ describe("quotaIssues", () => {
     expect(kinds({ state: "ok", report: report("set", channels) })).toEqual([["unreachable", ["claude", "codex"]]]);
   });
 
-  it("groups mixed failures, most important first", () => {
+  it("groups mixed visible failures, most important first", () => {
     const issues = quotaIssues({ state: "ok", report: report("none", {
-      tokenline: fail("not_configured", "未配置 tokenline_base"),
       claude: fail("token_expired", "access token 已过期"),
-      cursor: fail("no_credentials", "本机无凭据: auth.json"),
-      deepseek: fail("missing_field", "凭据缺字段/未配置: 'deepseek'"),
       agy: fail("not_installed", "本机未装 agy"),
       codex: fail("timeout", "超时"),
-      kimi: fail("http_401", "HTTP 401: invalid"),
       x: fail("error", "odd failure for bob@example.com"),
     }) });
     expect(issues.map((i) => i.kind)).toEqual([
-      "proxy", "not_configured", "token_expired", "unauthorized", "no_credentials", "not_installed", "other",
+      "proxy", "token_expired", "not_installed", "other",
     ]);
-    expect(issues.find((i) => i.kind === "no_credentials")!.channels).toEqual(["cursor", "deepseek"]);
+    expect(issues.find((i) => i.kind === "token_expired")!.channels).toEqual(["claude"]);
     expect(issues.find((i) => i.kind === "token_expired")!.fix).toContain("启动一次 claude");
-    expect(issues.find((i) => i.kind === "not_configured")!.fix).toContain("tokenline_base =");
     expect(issues.find((i) => i.kind === "proxy")!.fix).toContain(`${QUOTA_CONFIG} 写一行 proxy =`);
     const other = issues.find((i) => i.kind === "other")!;
     expect(other.problem).toContain("<账号>");
     expect(other.problem).not.toContain("example.com");
+  });
+
+  it("does not mention hidden inactive channels in issues or the copied prompt", () => {
+    const hidden = report("set", {
+      tokenline: fail("not_configured", "未配置 tokenline_base"),
+      cursor: fail("no_credentials", "本机无凭据: auth.json"),
+      deepseek: fail("missing_field", "凭据缺字段/未配置: 'deepseek'"),
+      kimi: fail("http_401", "HTTP 401: invalid"),
+      codex: fail("network", "unreachable"),
+    });
+    expect(quotaIssues({ state: "ok", report: hidden }).flatMap((i) => i.channels)).toEqual(["codex"]);
+    const text = quotaPrompt({ state: "ok", report: hidden });
+    expect(text).toContain("codex");
+    for (const name of ["cursor", "deepseek", "kimi"]) expect(text).not.toContain(name);
+    expect(text).not.toContain("tokenline 中转");
   });
 
   it("covers python and execution failures", () => {

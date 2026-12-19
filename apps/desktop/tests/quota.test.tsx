@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/quota.json?raw";
 import {
+  aggregateQuota,
   maskAccount,
   parseChannel,
   parseQuotaReport,
@@ -9,7 +10,6 @@ import {
   quotaLevel,
   quotaStale,
   scrubReason,
-  sharedAccounts,
   toLeftPct,
   windowLabel,
   QUOTA_REFRESH_MS,
@@ -54,6 +54,7 @@ describe("windowLabel", () => {
     expect(windowLabel("7d")).toEqual({ label: "每周", primary: true });
     expect(windowLabel("1d")).toEqual({ label: "1 天", primary: true });
     expect(windowLabel("total")).toEqual({ label: "本周期", primary: true });
+    expect(windowLabel("month")).toEqual({ label: "每月", primary: true });
     expect(windowLabel("weekly_Fable")).toEqual({ label: "每周 · Fable", primary: false });
     expect(windowLabel("extra[gpt-x]")).toEqual({ label: "gpt-x", primary: false });
     expect(windowLabel("auto").primary).toBe(false);
@@ -67,8 +68,9 @@ describe("parseQuotaReport", () => {
     expect(report.host).toBe("example-host");
     expect(report.proxy).toBe("set");
     expect(report.channels.map((c) => c.name)).toEqual([
-      "tokenline", "kimi", "deepseek", "claude", "codex", "cursor", "agy",
+      "tokenline", "kimi", "deepseek", "opencode-go", "claude", "codex", "cursor", "agy",
     ]);
+    expect(report.inactive).toEqual([]);
   });
 
   it("converts used% channels to remaining", () => {
@@ -88,6 +90,12 @@ describe("parseQuotaReport", () => {
     expect(kimi.level).toBe("warn");
     expect(kimi.windows.find((w) => w.id === "win_300m")).toMatchObject({ leftPct: null, reset: "10-18 05:38" });
     expect(channel(report, "codex")).toMatchObject({ leftPct: 100, level: "ok" });
+    const opencode = channel(report, "opencode-go");
+    expect(opencode.windows.map((w) => [w.label, w.leftPct, w.primary])).toEqual([
+      ["5 小时", 100, true],
+      ["每周", 59, true],
+      ["每月", 52, true],
+    ]);
     const cursor = channel(report, "cursor");
     expect(cursor.windows.find((w) => w.id === "total")).toMatchObject({ leftPct: 100, reset: "11-01 00:00", primary: true });
     expect(cursor.windows.find((w) => w.id === "api")).toMatchObject({ leftPct: 70, primary: false });
@@ -125,7 +133,7 @@ describe("parseQuotaReport", () => {
     expect(() => parseQuotaReport("Traceback (most recent call last)")).toThrow("不是 JSON");
     expect(() => parseQuotaReport("{}")).toThrow("channels");
     expect(() => parseQuotaReport({ channels: [] })).toThrow("channels");
-    expect(parseQuotaReport({ channels: {} })).toEqual({ host: "", at: "", proxy: "", channels: [] });
+    expect(parseQuotaReport({ channels: {} })).toEqual({ host: "", at: "", proxy: "", channels: [], inactive: [] });
   });
 });
 
@@ -240,25 +248,92 @@ describe("maskAccount / scrubReason", () => {
   });
 });
 
-describe("sharedAccounts", () => {
-  it("links the same account across servers and ignores unique or missing ones", () => {
-    const report = (account?: string) => parseQuotaReport({ channels: { agy: { ok: true, account, pools: [] }, kimi: { ok: true } } });
-    const shared = sharedAccounts([
-      { server: "s1", name: "server-a", report: report("ab…@example.com") },
-      { server: "s2", name: "server-b", report: report("ab…@example.com") },
-      { server: "s3", name: "server-c", report: report("zz…@example.com") },
-      { server: "s4", name: "server-d", report: report(undefined) },
+describe("hidden inactive channels", () => {
+  it("drops the four never-configured codes into inactive and keeps other FAILs", () => {
+    const report = parseQuotaReport({ channels: {
+      tokenline: { ok: false, code: "not_configured", error: "未配置 tokenline_base" },
+      cursor: { ok: false, code: "no_credentials", error: "本机无凭据: auth.json" },
+      deepseek: { ok: false, code: "missing_field", error: "凭据缺字段" },
+      kimi: { ok: false, code: "http_401", error: "HTTP 401" },
+      codex: { ok: false, code: "network", error: "unreachable" },
+      agy: { ok: false, code: "timeout", error: "超时" },
+      claude: { ok: true, five_hour_pct: 10 },
+    } });
+    expect(report.channels.map((c) => c.name)).toEqual(["codex", "agy", "claude"]);
+    expect(report.inactive).toEqual(["tokenline", "cursor", "deepseek", "kimi"]);
+    const { channels, failures } = aggregateQuota([
+      { server: "s1", name: "box", fetchedAt: 1, state: "ok", report },
     ]);
-    expect(shared.get("s1/agy")).toEqual(["server-b · agy"]);
-    expect(shared.get("s2/agy")).toEqual(["server-a · agy"]);
-    expect(shared.has("s3/agy")).toBe(false);
-    expect(shared.has("s4/agy")).toBe(false);
-    expect(shared.has("s1/kimi")).toBe(false);
+    expect(channels.map((c) => c.name)).toEqual(["claude"]);
+    expect(failures.map((f) => f.channel)).toEqual(["codex", "agy"]);
   });
-  it("does not treat failed channels as shared", () => {
-    const ok = parseQuotaReport({ channels: { agy: { ok: true, account: "a@x.com" } } });
-    const failed = parseQuotaReport({ channels: { agy: { ok: false, account: "a@x.com", error: "e" } } });
-    expect(sharedAccounts([{ server: "a", report: ok }, { server: "b", report: failed }]).size).toBe(0);
+
+  it("also hides older output without a code field", () => {
+    const report = parseQuotaReport({ channels: {
+      tokenline: { ok: false, error: "未配置 tokenline_base" },
+      cursor: { ok: false, error: "本机无凭据: auth.json" },
+      deepseek: { ok: false, error: "凭据缺字段/未配置: 'deepseek'" },
+      kimi: { ok: false, error: "HTTP 401: nope" },
+      codex: { ok: false, error: "<urlopen error unreachable>" },
+    } });
+    expect(report.inactive).toEqual(["tokenline", "cursor", "deepseek", "kimi"]);
+    expect(report.channels.map((c) => c.name)).toEqual(["codex"]);
+  });
+});
+
+describe("aggregateQuota", () => {
+  const reportWith = (channels: Record<string, unknown>) => parseQuotaReport({ meta: { proxy: "set" }, channels });
+  const input = (server: string, fetchedAt: number, channels: Record<string, unknown>) =>
+    ({ server, name: server, fetchedAt, state: "ok" as const, report: reportWith(channels) });
+
+  it("merges the same account across servers and keeps the newest data", () => {
+    const { channels, failures } = aggregateQuota([
+      input("s1", 100, { kimi: { ok: true, account: "key-aaaaaaaaaaaa", five_hour_pct: 10 } }),
+      input("s2", 200, { kimi: { ok: true, account: "key-aaaaaaaaaaaa", five_hour_pct: 40 } }),
+    ]);
+    expect(channels).toHaveLength(1);
+    expect(channels[0].servers).toEqual(["s1", "s2"]);
+    expect(channels[0].windows[0].leftPct).toBe(60);
+    expect(failures).toEqual([]);
+  });
+
+  it("splits different accounts into separate cards and keeps the first channel order", () => {
+    const { channels } = aggregateQuota([
+      input("s1", 100, {
+        claude: { ok: true, account: "key-111111111111", five_hour_pct: 10 },
+        kimi: { ok: true, account: "key-222222222222", five_hour_pct: 20 },
+      }),
+      input("s2", 200, {
+        claude: { ok: true, account: "key-333333333333", five_hour_pct: 30 },
+      }),
+    ]);
+    expect(channels.map((c) => [c.name, c.account, c.servers])).toEqual([
+      ["claude", "key-111111111111", ["s1"]],
+      ["kimi", "key-222222222222", ["s1"]],
+      ["claude", "key-333333333333", ["s2"]],
+    ]);
+  });
+
+  it("does not merge channels without an account", () => {
+    const { channels } = aggregateQuota([
+      input("s1", 100, { cursor: { ok: true, five_hour_pct: 10 } }),
+      input("s2", 200, { cursor: { ok: true, five_hour_pct: 20 } }),
+    ]);
+    expect(channels.map((c) => c.servers)).toEqual([["s1"], ["s2"]]);
+  });
+
+  it("collects channel failures plus whole-server noPython and error failures", () => {
+    const { channels, failures } = aggregateQuota([
+      input("s1", 100, { kimi: { ok: false, code: "network", error: "unreachable" }, deepseek: { ok: true } }),
+      { server: "s2", name: "box2", fetchedAt: 50, state: "noPython" },
+      { server: "s3", name: "box3", fetchedAt: 60, state: "error", message: "超时" },
+    ]);
+    expect(channels.map((c) => c.name)).toEqual(["deepseek"]);
+    expect(failures).toEqual([
+      { serverId: "s1", server: "s1", channel: "kimi", message: "unreachable", proxy: "set" },
+      { serverId: "s2", server: "box2", channel: "", message: "没有 python3，无法运行额度脚本" },
+      { serverId: "s3", server: "box3", channel: "", message: "超时" },
+    ]);
   });
 });
 

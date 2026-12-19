@@ -3,7 +3,8 @@
  * server, telling it what is wrong with quota lookup on that machine and how to fix it, then to
  * run the script once and report. Built only from the parsed report: no credentials, no accounts.
  */
-import type { QuotaChannel, QuotaReport } from "./quota";
+import { failureCode, type QuotaReport } from "./quota";
+export { failureCode };
 
 export const QUOTA_SCRIPT_URL =
   "https://raw.githubusercontent.com/hendyzone/dssh/main/tools/model-quota/model-quota.py";
@@ -55,22 +56,6 @@ const REFRESH: Record<string, string> = {
 /** agy is several independent pools; one exhausted pool does not make the channel unusable. */
 const AGY_POOLS_HINT =
   "agy 内含多个独立的池（pools[].pool，如 Gemini 与 Claude/GPT），按池分别汇报剩余，某个池见底不等于整个 agy 不可用。";
-
-/** Infer a failure code for output that predates the `code` field. */
-export function failureCode(channel: QuotaChannel): string {
-  if (channel.code) return channel.code;
-  const error = channel.error ?? "";
-  if (/本机无凭据|未登录/.test(error)) return "no_credentials";
-  if (/缺字段|未配置: /.test(error)) return "missing_field";
-  if (/tokenline_base/.test(error)) return "not_configured";
-  if (/过期/.test(error)) return "token_expired";
-  if (/未装/.test(error)) return "not_installed";
-  if (/timed out|超时/.test(error)) return "timeout";
-  const http = /HTTP (\d{3})/.exec(error);
-  if (http) return `http_${http[1]}`;
-  if (/unreachable|urlopen error|Connection/.test(error)) return "network";
-  return "error";
-}
 
 const NETWORK = new Set(["timeout", "network", "http_403"]);
 
