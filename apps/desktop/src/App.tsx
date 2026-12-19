@@ -485,7 +485,7 @@ export default function App() {
   const officeRoomSnapshot = useTeamOffice({profiles:collaborationProfiles, servers,
     sessions:officeSessions,
     programSnapshots:tmuxProgramSnapshots, lookupSettings, themeId:settings.themeId,
-    animationEnabled:settings.teamAvatarAnimation !== false, enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible, officeExists:teamPluginEnabled && officeExists, mailDirectoryRef:officeMailDirectory});
+    animationEnabled:settings.teamAvatarAnimation !== false, avatarTheme:settings.teamAvatarTheme ?? "people", enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible, officeExists:teamPluginEnabled && officeExists, mailDirectoryRef:officeMailDirectory});
   const officeMail = useOfficeMail({profiles:collaborationProfiles,servers,sessions:officeSessions,enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible,directory:officeMailDirectory});
   const activeOfficeProject = officeActiveProject(collaborationPane, teamService);
   const officeSnapshot = useMemo(()=>({...officeRoomSnapshot,mail:officeMail,activeProject:activeOfficeProject}),[officeRoomSnapshot,officeMail,activeOfficeProject]);
@@ -1356,7 +1356,7 @@ export default function App() {
                     </PanelDock>
                   )}
                   {panel === "adventure" && railAdventureAvailable && t.id === activeTabId && <PanelDock kind="adventure" side={panelLayout.adventure.side} onSideChange={next => movePanelToSide("adventure", next)}>
-                    <AdventurePanel service={teamService} servers={servers} sessions={officeSessions}
+                    <AdventurePanel service={teamService} servers={servers} sessions={officeSessions} avatarTheme={settings.teamAvatarTheme ?? "people"}
                       onOpen={(member, server) => openTeamMember(member, server, t.groupId)}
                       onClose={() => togglePanel(t.id, null)}/>
                   </PanelDock>}

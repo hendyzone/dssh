@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import type { TeamAvatarStatus } from "../lib/teamAvatar";
+import type { TeamAvatarTheme } from "../types";
+import CritterAvatar from "./CritterAvatar";
 import "./TeamMemberAvatar.css";
 
 /** Presentation anchor owned by the avatar, above its full status-symbol area. */
@@ -20,13 +22,15 @@ export function teamAvatarShirt(memberId: string) {
 }
 
 /** Original integer-grid artwork. Palette is a visual hint, not an identity. */
-export default function TeamMemberAvatar({ memberId, status, motionEnabled = true, paused = false, scale = 1 }: {
+export default function TeamMemberAvatar({ memberId, status, theme = "people", motionEnabled = true, paused = false, scale = 1 }: {
   memberId: string;
   status: TeamAvatarStatus;
+  theme?: TeamAvatarTheme;
   motionEnabled?: boolean;
   paused?: boolean;
   scale?: 1 | 2 | 3;
 }) {
+  if (theme === "critters") return <CritterAvatar memberId={memberId} status={status} motionEnabled={motionEnabled} paused={paused} scale={scale}/>;
   const state = status.state;
   const shirt = teamAvatarShirt(memberId);
   return <span className="team-member-avatar" data-state={state} data-motion={motionEnabled ? "on" : "off"}

@@ -12,7 +12,7 @@ import { activityStatus } from "./memberActivity";
 import type { IndexTask } from "./taskLookup";
 import { sameSshEndpoint } from "./tmuxTabs";
 import type { TmuxProgramSnapshot } from "./tmuxProgramStatus";
-import type { ServerEntry } from "../types";
+import type { ServerEntry, TeamAvatarTheme } from "../types";
 
 export { sessionTeamProject as officeActiveProject } from "./tmuxGroups";
 
@@ -90,7 +90,7 @@ export interface OfficeProject { id: string; name: string; sources: OfficeSource
 /** Presentation-only allowlist: never send server records, profiles, handles or mail bodies. */
 export interface OfficeSnapshot {
   activeProject?: string;
-  version: 1; themeId: string; animationEnabled: boolean;
+  version: 1; themeId: string; animationEnabled: boolean; avatarTheme?: TeamAvatarTheme;
   mailAvailability: "unavailable"; projects: OfficeProject[]; mail?:OfficeMailView;
   /** Team-service connection shown at the top of the room (no addresses/tokens). */
   service?: OfficeService;
@@ -114,7 +114,7 @@ export interface OfficeBoard {
 export interface OfficeBuildContext {
   servers: ServerEntry[]; sessions: CollaborationSession[];
   programSnapshots?: Record<string, TmuxProgramSnapshot>; mapping?: Record<string, string>;
-  boards?: Record<string, OfficeBoard>; themeId: string; animationEnabled: boolean;
+  boards?: Record<string, OfficeBoard>; themeId: string; animationEnabled: boolean; avatarTheme?: TeamAvatarTheme;
   service?: OfficeService;
 }
 /** Stable opaque display keys. The original route stays exclusively in main memory. */
@@ -251,5 +251,5 @@ export function buildOfficeSnapshot(sources: OfficeTeamSource[], rosters: Record
     }).sort((a, b) => officeRoleRank(a) - officeRoleRank(b)) : [];
     project.sources.push({ id: source.id, label: source.label, availability: roster.availability, notice: roster.notice, members });
   }
-  return { version: 1, themeId: context.themeId, animationEnabled: context.animationEnabled, mailAvailability: "unavailable", projects: [...projects.values()], ...(context.service ? { service: context.service } : {}) };
+  return { version: 1, themeId: context.themeId, animationEnabled: context.animationEnabled, ...(context.avatarTheme === "critters" ? { avatarTheme: context.avatarTheme } : {}), mailAvailability: "unavailable", projects: [...projects.values()], ...(context.service ? { service: context.service } : {}) };
 }

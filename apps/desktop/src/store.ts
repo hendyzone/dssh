@@ -43,6 +43,7 @@ export function defaultSettings(): AppSettings {
   return {
     reuseTmuxTabs: true,
     teamAvatarAnimation: true,
+    teamAvatarTheme: "people",
     themeId: "tokyo-night",
     fontSize: 14,
     fontFamily: "JetBrains Mono, SF Mono, Consolas, monospace",
