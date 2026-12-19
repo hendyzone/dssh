@@ -125,6 +125,7 @@ const NAMED: Record<string, string> = {
   seven_day: "每周",
   week: "每周",
   month: "每月",
+  month_code: "每月 · Code",
   primary: "主窗口",
   total: "本周期",
   auto: "Auto",
@@ -321,7 +322,7 @@ export function failureCode(channel: QuotaChannel): string {
 }
 
 /** Failure codes that mean "this machine does not use this channel", hidden from the panel. */
-const INACTIVE_CODES = new Set(["no_credentials", "missing_field", "not_configured", "http_401"]);
+const INACTIVE_CODES = new Set(["no_credentials", "missing_field", "not_configured", "http_401", "not_installed"]);
 
 /** Parse the full quota script JSON. Throws a user-facing message when the shape is wrong. */
 export function parseQuotaReport(input: string | unknown): QuotaReport {
@@ -361,9 +362,9 @@ export interface ServerQuota {
   /** Display name; defaults to `server`. */
   name?: string;
   fetchedAt: number;
-  state: "ok" | "noPython" | "error";
+  state: "ok" | "noPython" | "error" | "unreachable";
   report?: QuotaReport;
-  /** Whole-server failure message when state is `error`. */
+  /** Whole-server failure message when state is `error` or `unreachable`. */
   message?: string;
 }
 
@@ -384,6 +385,8 @@ export interface QuotaFailure {
 export interface AggregateQuota {
   channels: AggregateChannel[];
   failures: QuotaFailure[];
+  /** Display names of servers that could not be reached; not part of `failures`. */
+  unreachable: string[];
 }
 
 /**
@@ -394,10 +397,15 @@ export interface AggregateQuota {
 export function aggregateQuota(reports: ServerQuota[]): AggregateQuota {
   const channels: AggregateChannel[] = [];
   const failures: QuotaFailure[] = [];
+  const unreachable: string[] = [];
   const groups = new Map<string, { index: number; fetchedAt: number }>();
   let unkeyed = 0;
   for (const item of reports) {
     const label = item.name ?? item.server;
+    if (item.state === "unreachable") {
+      unreachable.push(label);
+      continue;
+    }
     if (item.state === "noPython") {
       failures.push({ serverId: item.server, server: label, channel: "", message: "没有 python3，无法运行额度脚本" });
       continue;
@@ -446,7 +454,7 @@ export function aggregateQuota(reports: ServerQuota[]): AggregateQuota {
     if (!nameOrder.has(channel.name)) nameOrder.set(channel.name, index);
   });
   channels.sort((a, b) => nameOrder.get(a.name)! - nameOrder.get(b.name)!);
-  return { channels, failures };
+  return { channels, failures, unreachable };
 }
 
 /** Whether a cached result is old enough to fetch again. */

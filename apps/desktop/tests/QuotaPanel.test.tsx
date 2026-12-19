@@ -228,6 +228,64 @@ it("polls every five minutes only while visible and stops on unmount", async () 
   expect(invoke).toHaveBeenCalledTimes(4);
 });
 
+it("queries saved servers without a session through quota_fetch_saved and caps concurrency at 4", async () => {
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: `s${i + 1}`, name: `server-${i + 1}` }));
+  let active = 0;
+  let maxActive = 0;
+  const resolvers: (() => void)[] = [];
+  vi.mocked(invoke).mockImplementation((_cmd, args) => new Promise((resolve) => {
+    expect("serverId" in (args as Record<string, unknown>)).toBe(true);
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    resolvers.push(() => {
+      active -= 1;
+      resolve({ kind: "ok", body: JSON.stringify({ meta: {}, channels: {
+        kimi: { ok: true, account: "key-aaaaaaaaaaaa", five_hour_pct: 10 },
+      } }) });
+    });
+  }));
+  const { container } = render(<QuotaPanel servers={six} visible onClose={() => {}} />);
+  await flush();
+  expect(invoke).toHaveBeenCalledWith("quota_fetch_saved", { serverId: "s1" });
+  expect(container.textContent).toContain("查询中 6/6…");
+  expect(resolvers).toHaveLength(4);
+  expect(maxActive).toBe(4);
+  while (resolvers.length > 0) {
+    resolvers.splice(0).forEach((resolve) => resolve());
+    await flush();
+  }
+  expect(invoke).toHaveBeenCalledTimes(6);
+  expect(maxActive).toBe(4);
+  expect(container.textContent).toContain("6 台服务器");
+});
+
+it("lists unreachable servers on one grey line without a copy prompt", async () => {
+  vi.mocked(invoke).mockResolvedValue({ kind: "unreachable", message: "需要先手动连接一次并保存口令" });
+  const { container } = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  await flush();
+  const exceptions = screen.getByRole("region", { name: "异常" });
+  expect(exceptions.textContent).toContain("连不上：server-a、server-b");
+  expect(exceptions.textContent).not.toContain("需要先手动连接");
+  expect(container.querySelectorAll(".quota-exception-group")).toHaveLength(0);
+  expect(screen.queryByLabelText("复制 server-a 的额度提示词")).toBeNull();
+  expect(screen.queryByLabelText("复制 server-b 的额度提示词")).toBeNull();
+});
+
+it("hides not_installed channels and renders kimi month_code on the secondary line", async () => {
+  vi.mocked(invoke).mockResolvedValue({ kind: "ok", body: JSON.stringify({ meta: {}, channels: {
+    agy: { ok: false, code: "not_installed", error: "本机未装 agy" },
+    kimi: { ok: true, month_pct: 15.3, month_reset: "2027-01-01 00:00", month_code_pct: 35.8,
+            five_hour_pct: 0, five_hour_reset: "2026-12-19 18:25" },
+  } }) });
+  const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
+  await flush();
+  expect(container.querySelector('[data-channel="agy"]')).toBeNull();
+  const row = container.querySelector('[data-channel="kimi"]') as HTMLElement;
+  expect(within(row).getByText("每月 · Code 剩 64.2%")).toBeTruthy();
+  expect(within(row).getByRole("meter", { name: "kimi 每月 剩余" })).toBeTruthy();
+  expect(within(row).queryByRole("meter", { name: "kimi 每月 · Code 剩余" })).toBeNull();
+});
+
 it("reuses a fresh result when the panel is reopened", async () => {
   const first = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();

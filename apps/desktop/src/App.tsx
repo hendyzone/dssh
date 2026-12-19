@@ -210,7 +210,14 @@ export default function App() {
     if (isLocalShell(pane.server)) return;
     if (sessionId && !claudeHosts.has(pane.server.id)) claudeHosts.set(pane.server.id, {serverId:pane.server.id, name:pane.server.name, sessionId});
   }));
-  const quotaServers: QuotaServer[] = [...claudeHosts.values()].map(host => ({ id: host.serverId, name: host.name, sessionId: host.sessionId }));
+  const quotaServers: QuotaServer[] = servers
+    .filter(server => !isLocalShell(server))
+    .map(server => {
+      const host = claudeHosts.get(server.id);
+      return host
+        ? { id: server.id, name: server.name, sessionId: host.sessionId }
+        : { id: server.id, name: server.name };
+    });
   const aiSnapshots = useAiStatus([...claudeHosts.values()], tabs.flatMap(tab => tab.panes), backendIds);
   const tmuxProgramSnapshots = useTmuxProgramStatus([...tmuxHosts.values()]);
   const claudeSnapshots = useClaudeStatus([...claudeHosts.values()], Object.entries(aiSnapshots).flatMap(([serverId, snapshot]) =>

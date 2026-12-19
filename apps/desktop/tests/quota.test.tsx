@@ -70,6 +70,7 @@ describe("windowLabel", () => {
     expect(windowLabel("1d")).toEqual({ label: "1 天", primary: true });
     expect(windowLabel("total")).toEqual({ label: "本周期", primary: true });
     expect(windowLabel("month")).toEqual({ label: "每月", primary: true });
+    expect(windowLabel("month_code")).toEqual({ label: "每月 · Code", primary: false });
     expect(windowLabel("weekly_Fable")).toEqual({ label: "每周 · Fable", primary: false });
     expect(windowLabel("extra[gpt-x]")).toEqual({ label: "gpt-x", primary: false });
     expect(windowLabel("auto").primary).toBe(false);
@@ -283,6 +284,15 @@ describe("hidden inactive channels", () => {
     expect(failures.map((f) => f.channel)).toEqual(["codex", "agy"]);
   });
 
+  it("hides not_installed alongside the other inactive codes", () => {
+    const report = parseQuotaReport({ channels: {
+      agy: { ok: false, code: "not_installed", error: "本机未装 agy" },
+      claude: { ok: true, five_hour_pct: 10 },
+    } });
+    expect(report.channels.map((c) => c.name)).toEqual(["claude"]);
+    expect(report.inactive).toEqual(["agy"]);
+  });
+
   it("also hides older output without a code field", () => {
     const report = parseQuotaReport({ channels: {
       tokenline: { ok: false, error: "未配置 tokenline_base" },
@@ -368,6 +378,33 @@ describe("aggregateQuota", () => {
       { serverId: "s2", server: "box2", channel: "", message: "没有 python3，无法运行额度脚本" },
       { serverId: "s3", server: "box3", channel: "", message: "超时" },
     ]);
+  });
+});
+
+describe("unreachable servers and kimi windows", () => {
+  it("keeps unreachable servers out of failures and returns their names separately", () => {
+    const result = aggregateQuota([
+      { server: "s1", name: "box1", fetchedAt: 10, state: "unreachable", message: "需要先手动连接一次并保存口令" },
+      { server: "s2", name: "box2", fetchedAt: 20, state: "unreachable", message: "连接超时" },
+      { server: "s3", name: "box3", fetchedAt: 30, state: "ok", report: parseQuotaReport({ channels: { claude: { ok: true, five_hour_pct: 10 } } }) },
+    ]);
+    expect(result.unreachable).toEqual(["box1", "box2"]);
+    expect(result.failures).toEqual([]);
+    expect(result.channels.map((c) => c.name)).toEqual(["claude"]);
+  });
+
+  it("parses kimi usages fields with month_code as a secondary window", () => {
+    const kimi = parseChannel("kimi", {
+      ok: true, month_pct: 84.7, month_reset: "2027-01-01 00:00",
+      month_code_pct: 64.2, month_code_reset: "2027-01-01 00:00",
+      five_hour_pct: 0, five_hour_reset: "2026-12-19 18:25",
+    });
+    expect(kimi.windows.map((w) => [w.id, w.label, w.leftPct, w.primary])).toEqual([
+      ["month", "每月", 15.3, true],
+      ["month_code", "每月 · Code", 35.8, false],
+      ["five_hour", "5 小时", 100, true],
+    ]);
+    expect(kimi.leftPct).toBe(15.3);
   });
 });
 

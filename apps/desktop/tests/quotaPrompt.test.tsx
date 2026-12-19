@@ -37,12 +37,11 @@ describe("quotaIssues", () => {
   it("groups mixed visible failures, most important first", () => {
     const issues = quotaIssues({ state: "ok", report: report("none", {
       claude: fail("token_expired", "access token 已过期"),
-      agy: fail("not_installed", "本机未装 agy"),
       codex: fail("timeout", "超时"),
       x: fail("error", "odd failure for bob@example.com"),
     }) });
     expect(issues.map((i) => i.kind)).toEqual([
-      "proxy", "token_expired", "not_installed", "other",
+      "proxy", "token_expired", "other",
     ]);
     expect(issues.find((i) => i.kind === "token_expired")!.channels).toEqual(["claude"]);
     expect(issues.find((i) => i.kind === "token_expired")!.fix).toContain("启动一次 claude");
@@ -58,12 +57,17 @@ describe("quotaIssues", () => {
       cursor: fail("no_credentials", "本机无凭据: auth.json"),
       deepseek: fail("missing_field", "凭据缺字段/未配置: 'deepseek'"),
       kimi: fail("http_401", "HTTP 401: invalid"),
+      agy: fail("not_installed", "本机未装 agy"),
       codex: fail("network", "unreachable"),
     });
-    expect(quotaIssues({ state: "ok", report: hidden }).flatMap((i) => i.channels)).toEqual(["codex"]);
+    const issues = quotaIssues({ state: "ok", report: hidden });
+    expect(issues.flatMap((i) => i.channels)).toEqual(["codex"]);
     const text = quotaPrompt({ state: "ok", report: hidden });
     expect(text).toContain("codex");
-    for (const name of ["cursor", "deepseek", "kimi"]) expect(text).not.toContain(name);
+    for (const name of ["cursor", "deepseek", "kimi", "agy"]) {
+      expect(issues.some((i) => i.channels.includes(name))).toBe(false);
+      if (name !== "agy") expect(text).not.toContain(name);
+    }
     expect(text).not.toContain("tokenline 中转");
   });
 

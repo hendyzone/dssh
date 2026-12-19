@@ -131,17 +131,40 @@ class ChannelTests(Base):
     def test_kimi_deepseek(self):
         self.pi_auth()
         self.fake_http({
-            "https://api.kimi.com/": {"usage": {"used": 20, "limit": 100, "resetTime": "2026-10-22T03:38:00Z"},
-                                      "limits": [{"window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"}, "detail": {"used": 1, "limit": 4, "resetTime": 0}}]},
+            "https://api.kimi.com/": {
+                "limits": [{"window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                            "detail": {"limit": "100", "remaining": "100", "resetTime": "2026-12-19T18:25:00Z"}}],
+                "usages": {
+                    "limit_5h": {"used_ratio": 0, "reset_time": "2026-12-19T18:25:00Z"},
+                    "limit_month_total": {"used_ratio": 0.8472, "reset_time": "2027-01-01T00:00:00Z"},
+                    "limit_month_code": {"used_ratio": 0.6422, "reset_time": "2027-01-01T00:00:00Z"},
+                },
+                "booster_wallet": {"monthlyUsed": {"currency": "CNY", "priceInCents": "1234"}},
+            },
             "https://api.deepseek.com/": {"is_available": True, "balance_infos": [{"total_balance": "10.00", "currency": "CNY", "granted_balance": "1", "topped_up_balance": "9"}]},
         })
         k = self.mq.ch_kimi()
-        self.assertEqual(k["week_used_pct"], 20.0)
-        self.assertEqual(k["win_300m_used_pct"], 25.0)
-        self.assertIsNone(k["win_300m_reset"])
+        self.assertEqual(k["five_hour_pct"], 0.0)
+        self.assertEqual(k["month_pct"], 84.7)
+        self.assertEqual(k["month_code_pct"], 64.2)
+        self.assertTrue(k["five_hour_reset"] and k["month_reset"] and k["month_code_reset"])
+        self.assertEqual(k["booster_month_used_cny"], 12.34)
+        self.assertNotIn("week_used_pct", k)
+        self.assertNotIn("win_300m_used_pct", k)
         d = self.mq.ch_deepseek()
         self.assertEqual(d["balance"], "10.00 CNY")
         self.assertTrue(d["available"])
+
+    def test_kimi_missing_usage_fields_are_none(self):
+        self.pi_auth()
+        self.fake_http({"https://api.kimi.com/": {"usages": {"limit_5h": {"used_ratio": 0.125}}}})
+        k = self.mq.ch_kimi()
+        self.assertEqual(k["five_hour_pct"], 12.5)
+        self.assertIsNone(k["five_hour_reset"])
+        self.assertIsNone(k["month_pct"])
+        self.assertIsNone(k["month_reset"])
+        self.assertIsNone(k["month_code_pct"])
+        self.assertIsNone(k["month_code_reset"])
 
     def test_opencode_go_usage(self):
         self.write(".pi/agent/auth.json", {"opencode-go": {"key": "sk-oc-fakekey123456"}})
@@ -179,7 +202,7 @@ class ChannelTests(Base):
     def test_key_channels_have_hashed_account_without_key(self):
         self.pi_auth(**{"opencode-go": {"key": "sk-oc-fakekey123456"}})
         self.fake_http({
-            "https://api.kimi.com/": {"usage": {"used": 1, "limit": 10}},
+            "https://api.kimi.com/": {"usages": {"limit_5h": {"used_ratio": 0.1}}},
             "https://api.deepseek.com/": {"is_available": True, "balance_infos": [{"total_balance": "1", "currency": "CNY"}]},
             "https://opencode.ai/": {"usage": {}},
             "https://relay.example.com/api/status": {"data": {"quota_per_unit": 500000}},

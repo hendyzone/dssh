@@ -31,6 +31,7 @@
 .quota-empty{color:var(--ui-muted)}
 .quota-exceptions{margin-top:14px;padding-top:8px;border-top:1px solid var(--ui-border)}
 .quota-exceptions h5{margin:0 0 6px;font-size:12px;font-weight:normal;color:var(--ui-muted)}
+.quota-unreachable{margin:0 0 8px;font-size:12px;color:var(--ui-muted);overflow-wrap:anywhere}
 .quota-exception-group+.quota-exception-group{margin-top:8px}
 .quota-exception-server{display:flex;align-items:center;gap:8px;padding:4px 0}
 .quota-exception-server-name{flex-shrink:0}
