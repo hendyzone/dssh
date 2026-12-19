@@ -4,14 +4,16 @@ import { Copy, RefreshCw } from "lucide-react";
 import { Button } from "./ui/button";
 import { IconClose } from "./Icons";
 import {
+  aggregateQuota,
   channelStatus,
   maskAccount,
   parseQuotaReport,
   quotaLevel,
   quotaStale,
-  sharedAccounts,
+  type AggregateChannel,
   type QuotaChannel,
   type QuotaReport,
+  type ServerQuota,
 } from "../lib/quota";
 import { quotaPrompt, type QuotaPromptInput } from "../lib/quotaPrompt";
 import "./QuotaPanel.css";
@@ -51,8 +53,6 @@ async function fetchQuota(sessionId: string): Promise<Entry> {
     };
   }
 }
-
-const ALL = "__all__";
 
 function promptInput(entry: Entry): QuotaPromptInput {
   if (entry.state === "ok") return { state: "ok", report: entry.report };
@@ -99,13 +99,25 @@ const QUOTA_CHECK_MS = 30_000;
 const clock = (time: number) =>
   new Date(time).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 
-function ChannelRow({ channel, shared }: { channel: QuotaChannel; shared?: string[] }) {
+function ChannelRow({
+  channel,
+  accountLabel,
+}: {
+  channel: AggregateChannel;
+  accountLabel?: string;
+}) {
   const primary = channel.windows.filter((w) => w.primary);
   const secondary = channel.windows.filter((w) => !w.primary && w.leftPct !== null);
+  const serversText =
+    channel.servers.length > 1
+      ? `${channel.servers.length} 台：${channel.servers.join("、")}`
+      : channel.servers[0] ?? "";
+  const notes = [serversText, ...channel.notes].filter(Boolean).join(" · ");
   return (
     <li className={`quota-channel quota-${channel.level}`} data-channel={channel.name}>
       <div className="quota-channel-head">
         <strong>{channel.name}</strong>
+        {accountLabel && <small className="quota-account">{accountLabel}</small>}
         {channel.plan && <small>{channel.plan}</small>}
         <span className="quota-status">{channelStatus(channel)}</span>
       </div>
@@ -136,33 +148,24 @@ function ChannelRow({ channel, shared }: { channel: QuotaChannel; shared?: strin
         </small>
       )}
       {channel.summary.length > 0 && <small className="quota-summary">{channel.summary.join(" · ")}</small>}
-      {(channel.account || channel.notes.length > 0 || shared) && (
-        <small className="quota-notes">
-          {[
-            channel.account ? `账号 ${maskAccount(channel.account)}` : "",
-            ...channel.notes,
-            shared ? `与 ${shared.join("、")} 共用` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </small>
-      )}
+      {notes && <small className="quota-notes">{notes}</small>}
     </li>
   );
 }
 
+function accountLabel(account: string): string {
+  return account.startsWith("key-") ? `Key ${account.slice(4, 8)}` : maskAccount(account);
+}
+
 export default function QuotaPanel({
   servers,
-  currentId,
   visible,
   onClose,
 }: {
   servers: QuotaServer[];
-  currentId?: string;
   visible: boolean;
   onClose: () => void;
 }) {
-  const [selection, setSelection] = useState<string>(currentId ?? servers[0]?.id ?? "");
   const [, setRevision] = useState(0);
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
   const inflight = useRef(new Set<string>());
@@ -174,11 +177,9 @@ export default function QuotaPanel({
     };
   }, []);
 
-  const selected = selection === ALL ? null : servers.find((s) => s.id === selection);
-  const targets = selection === ALL ? servers : selected ? [selected] : servers.filter((s) => s.id === currentId);
-  const targetsRef = useRef(targets);
-  targetsRef.current = targets;
-  const targetsKey = targets.map((s) => `${s.id}:${s.sessionId}`).join("|");
+  const targetsRef = useRef(servers);
+  targetsRef.current = servers;
+  const targetsKey = servers.map((s) => `${s.id}:${s.sessionId}`).join("|");
 
   const refresh = useCallback(async (force: boolean) => {
     const now = Date.now();
@@ -225,23 +226,51 @@ export default function QuotaPanel({
     };
   }, [visible, targetsKey, refresh]);
 
-  const loaded = servers.flatMap((s) => {
+  const inputs: ServerQuota[] = servers.flatMap((s): ServerQuota[] => {
     const entry = cache.get(s.id);
-    return entry?.state === "ok" ? [{ server: s.id, name: s.name, report: entry.report }] : [];
+    if (!entry) return [];
+    if (entry.state === "ok") {
+      return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "ok" as const, report: entry.report }];
+    }
+    if (entry.state === "noPython") {
+      return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "noPython" as const }];
+    }
+    return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "error" as const, message: entry.message }];
   });
-  const shared = sharedAccounts(loaded);
+  const { channels, failures } = aggregateQuota(inputs);
+  const accountsByName = new Map<string, Set<string>>();
+  for (const channel of channels) {
+    if (!channel.account) continue;
+    const set = accountsByName.get(channel.name) ?? new Set<string>();
+    set.add(channel.account);
+    accountsByName.set(channel.name, set);
+  }
+  const latest = Math.max(0, ...inputs.map((i) => i.fetchedAt));
+  const failedServerIds = [...new Set(failures.map((f) => f.serverId))];
+  const failureGroups = failedServerIds.flatMap((id) => {
+    const server = servers.find((s) => s.id === id);
+    const entry = cache.get(id);
+    if (!server || !entry) return [];
+    const items = failures.filter((f) => f.serverId === id);
+    return [{ server, entry, items, noProxy: items.some((f) => f.proxy === "none") }];
+  });
 
   return (
     <aside className="workspace-panel quota-panel">
       <header data-panel-drag-handle tabIndex={0}>
         <strong>模型额度</strong>
+        <small className="quota-header-summary">
+          {loading.size > 0
+            ? `查询中 ${loading.size}/${servers.length}…`
+            : `${servers.length} 台服务器${latest ? ` · 更新于 ${clock(latest)}` : ""}`}
+        </small>
         <span className="quota-header-actions">
           <Button
             variant="ghost"
             size="icon-sm"
             title="刷新"
             aria-label="刷新额度"
-            disabled={loading.size > 0 || targets.length === 0}
+            disabled={loading.size > 0 || servers.length === 0}
             onClick={() => void refresh(true)}
           >
             <RefreshCw size={14} className={loading.size ? "quota-spin" : ""} />
@@ -251,65 +280,49 @@ export default function QuotaPanel({
           </Button>
         </span>
       </header>
-      {servers.length > 1 && (
-        <div className="workspace-actions">
-          <select aria-label="服务器" value={selection} onChange={(event) => setSelection(event.target.value)}>
-            {servers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-            <option value={ALL}>全部服务器（并列）</option>
-          </select>
-        </div>
-      )}
-      <p className="workspace-hint">
-        经 SSH 在服务器上运行内置的额度脚本（只需 python3）；额度跟账号凭据走，每台机各查各的。面板打开时每 5 分钟刷新。有 FAIL 时点「复制提示词」交给那台机上的终端 AI 修。
-      </p>
       <div className="workspace-scroll">
-        {targets.length === 0 && <p>连接服务器后查看额度。</p>}
-        {targets.map((server) => {
-          const entry = cache.get(server.id);
-          const busy = loading.has(server.id);
-          return (
-            <section key={server.id} className="quota-server" aria-label={`${server.name} 额度`}>
-              <h4>
-                <span>{server.name}</span>
-                <small>
-                  {busy ? "查询中…" : entry ? `更新于 ${clock(entry.fetchedAt)}` : ""}
-                </small>
-              </h4>
-              {entry && !busy && <CopyPrompt server={server} entry={entry} />}
-              {!entry && (busy ? <p className="workspace-hint">正在查询各家接口，约需十几秒…</p> : !server.sessionId && <p>未连接。</p>)}
-              {entry?.state === "noPython" && (
-                <p className="quota-missing" role="status">
-                  这台服务器没有 python3，无法运行额度脚本。安装 python3（3.8+）后点刷新。
-                </p>
-              )}
-              {entry?.state === "error" && (
-                <p className="workspace-error" role="alert">
-                  {entry.message}
-                </p>
-              )}
-              {entry?.state === "ok" && (
-                <>
-                  {entry.report.proxy === "none" && (
-                    <p className="workspace-hint">服务器未设代理：境外接口（claude、codex 等）可能 FAIL。</p>
-                  )}
-                  <ul className="quota-list">
-                    {entry.report.channels.map((channel) => (
-                      <ChannelRow
-                        key={channel.name}
-                        channel={channel}
-                        shared={shared.get(`${server.id}/${channel.name}`)}
-                      />
-                    ))}
-                  </ul>
-                </>
-              )}
-            </section>
-          );
-        })}
+        {servers.length === 0 && <p>连接服务器后查看额度。</p>}
+        {servers.length > 0 && inputs.length === 0 && loading.size > 0 && (
+          <p className="workspace-hint">正在查询各家接口，约需十几秒…</p>
+        )}
+        {servers.length > 0 && inputs.length > 0 && channels.length === 0 && (
+          <p className="quota-empty">已连接的服务器没有可查的额度通道</p>
+        )}
+        {channels.length > 0 && (
+          <ul className="quota-list">
+            {channels.map((channel) => {
+              const multiAccount = (accountsByName.get(channel.name)?.size ?? 0) > 1;
+              return (
+                <ChannelRow
+                  key={`${channel.name}:${channel.account ?? channel.servers.join(",")}`}
+                  channel={channel}
+                  accountLabel={multiAccount && channel.account ? accountLabel(channel.account) : undefined}
+                />
+              );
+            })}
+          </ul>
+        )}
+        {failureGroups.length > 0 && (
+          <section className="quota-exceptions" aria-label="异常">
+            <h5>异常</h5>
+            {failureGroups.map(({ server, entry, items, noProxy }) => (
+              <div key={server.id} className="quota-exception-group">
+                <div className="quota-exception-server">
+                  <span className="quota-exception-server-name">{server.name}</span>
+                  {noProxy && <small className="quota-exception-proxy">未设代理</small>}
+                  <CopyPrompt server={server} entry={entry} />
+                </div>
+                <ul className="quota-exception-failures">
+                  {items.map((failure, index) => (
+                    <li key={`${failure.serverId}:${failure.channel}:${index}`}>
+                      {failure.channel ? `${failure.channel}：${failure.message}` : failure.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
       </div>
     </aside>
   );

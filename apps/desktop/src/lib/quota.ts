@@ -65,6 +65,8 @@ export interface QuotaReport {
   /** `set` / `none` when the script reports whether the tokenline relay address is configured. */
   tokenlineBase?: string;
   channels: QuotaChannel[];
+  /** Channels hidden because they are not configured or lack valid credentials. */
+  inactive: string[];
 }
 
 export const QUOTA_REFRESH_MS = 5 * 60 * 1000;
@@ -117,11 +119,12 @@ export function scrubReason(reason: string): string {
     .slice(0, 200);
 }
 
-const PRIMARY = new Set(["five_hour", "seven_day", "week", "5h", "7d", "primary", "total"]);
+const PRIMARY = new Set(["five_hour", "seven_day", "week", "5h", "7d", "primary", "total", "month"]);
 const NAMED: Record<string, string> = {
   five_hour: "5 小时",
   seven_day: "每周",
   week: "每周",
+  month: "每月",
   primary: "主窗口",
   total: "本周期",
   auto: "Auto",
@@ -301,6 +304,25 @@ export function parseChannel(name: string, raw: unknown): QuotaChannel {
   };
 }
 
+/** Infer a failure code for output that predates the `code` field. */
+export function failureCode(channel: QuotaChannel): string {
+  if (channel.code) return channel.code;
+  const error = channel.error ?? "";
+  if (/本机无凭据|未登录/.test(error)) return "no_credentials";
+  if (/缺字段|未配置: /.test(error)) return "missing_field";
+  if (/tokenline_base/.test(error)) return "not_configured";
+  if (/过期/.test(error)) return "token_expired";
+  if (/未装/.test(error)) return "not_installed";
+  if (/timed out|超时/.test(error)) return "timeout";
+  const http = /HTTP (\d{3})/.exec(error);
+  if (http) return `http_${http[1]}`;
+  if (/unreachable|urlopen error|Connection/.test(error)) return "network";
+  return "error";
+}
+
+/** Failure codes that mean "this machine does not use this channel", hidden from the panel. */
+const INACTIVE_CODES = new Set(["no_credentials", "missing_field", "not_configured", "http_401"]);
+
 /** Parse the full quota script JSON. Throws a user-facing message when the shape is wrong. */
 export function parseQuotaReport(input: string | unknown): QuotaReport {
   let value = input;
@@ -313,45 +335,118 @@ export function parseQuotaReport(input: string | unknown): QuotaReport {
   }
   if (!isObject(value) || !isObject(value.channels)) throw new Error("额度脚本输出缺少 channels");
   const meta = isObject(value.meta) ? value.meta : {};
+  const channels: QuotaChannel[] = [];
+  const inactive: string[] = [];
+  for (const [name, raw] of Object.entries(value.channels)) {
+    const channel = parseChannel(name, raw);
+    if (!channel.ok && INACTIVE_CODES.has(failureCode(channel))) {
+      inactive.push(name);
+      continue;
+    }
+    channels.push(channel);
+  }
   return {
     host: text(meta.host) ?? "",
     at: text(meta.at) ?? "",
     proxy: text(meta.proxy) ?? "",
     tokenlineBase: text(meta.tokenline_base),
-    channels: Object.entries(value.channels).map(([name, raw]) => parseChannel(name, raw)),
+    channels,
+    inactive,
   };
 }
 
 export interface ServerQuota {
   /** Unique key of the server (its id). */
   server: string;
-  /** Display name used in the 「与 X 共用」 hint; defaults to `server`. */
+  /** Display name; defaults to `server`. */
   name?: string;
-  report: QuotaReport;
+  fetchedAt: number;
+  state: "ok" | "noPython" | "error";
+  report?: QuotaReport;
+  /** Whole-server failure message when state is `error`. */
+  message?: string;
+}
+
+export interface AggregateChannel extends QuotaChannel {
+  /** Display names of the servers this card's data comes from. */
+  servers: string[];
+}
+
+export interface QuotaFailure {
+  serverId: string;
+  server: string;
+  /** Empty for a whole-server failure (noPython / error). */
+  channel: string;
+  message: string;
+  proxy?: string;
+}
+
+export interface AggregateQuota {
+  channels: AggregateChannel[];
+  failures: QuotaFailure[];
 }
 
 /**
- * For every `server/channel` whose account is also seen elsewhere, list the others.
- * Quota follows the account, so the same account on two machines is one pool.
+ * Merge all servers into one view: OK channels are grouped by (name, account), keeping the
+ * newest data; channels without an account stay one card per server. FAIL channels and whole
+ * server failures are collected separately.
  */
-export function sharedAccounts(reports: ServerQuota[]): Map<string, string[]> {
-  const byAccount = new Map<string, { key: string; label: string }[]>();
-  for (const { server, name, report } of reports) {
+export function aggregateQuota(reports: ServerQuota[]): AggregateQuota {
+  const channels: AggregateChannel[] = [];
+  const failures: QuotaFailure[] = [];
+  const groups = new Map<string, { index: number; fetchedAt: number }>();
+  let unkeyed = 0;
+  for (const item of reports) {
+    const label = item.name ?? item.server;
+    if (item.state === "noPython") {
+      failures.push({ serverId: item.server, server: label, channel: "", message: "没有 python3，无法运行额度脚本" });
+      continue;
+    }
+    if (item.state === "error") {
+      failures.push({
+        serverId: item.server,
+        server: label,
+        channel: "",
+        message: item.message ?? "额度脚本执行失败",
+      });
+      continue;
+    }
+    const report = item.report;
+    if (!report) continue;
     for (const channel of report.channels) {
-      if (!channel.ok || !channel.account) continue;
-      const list = byAccount.get(channel.account) ?? [];
-      list.push({ key: `${server}/${channel.name}`, label: `${name ?? server} · ${channel.name}` });
-      byAccount.set(channel.account, list);
+      if (!channel.ok) {
+        failures.push({
+          serverId: item.server,
+          server: label,
+          channel: channel.name,
+          message: channel.error ?? "未给出原因",
+          proxy: report.proxy,
+        });
+        continue;
+      }
+      const key = channel.account
+        ? `${channel.name}\u0000${channel.account}`
+        : `${channel.name}\u0000#${item.server}\u0000${unkeyed++}`;
+      const group = groups.get(key);
+      if (!group) {
+        groups.set(key, { index: channels.length, fetchedAt: item.fetchedAt });
+        channels.push({ ...channel, servers: [label] });
+        continue;
+      }
+      const current = channels[group.index];
+      if (!current.servers.includes(label)) current.servers.push(label);
+      if (item.fetchedAt >= group.fetchedAt) {
+        channels[group.index] = { ...channel, servers: current.servers };
+        group.fetchedAt = item.fetchedAt;
+      }
     }
   }
-  const result = new Map<string, string[]>();
-  for (const list of byAccount.values()) {
-    if (list.length < 2) continue;
-    for (const entry of list) {
-      result.set(entry.key, list.filter((other) => other.key !== entry.key).map((other) => other.label));
-    }
-  }
-  return result;
+  const nameOrder = new Map<string, number>();
+  channels.forEach((channel, index) => {
+    if (!nameOrder.has(channel.name)) nameOrder.set(channel.name, index);
+  });
+  channels.sort((a, b) => nameOrder.get(a.name)! - nameOrder.get(b.name)!);
+  return { channels, failures };
 }
 
 /** Whether a cached result is old enough to fetch again. */

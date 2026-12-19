@@ -143,6 +143,72 @@ class ChannelTests(Base):
         self.assertEqual(d["balance"], "10.00 CNY")
         self.assertTrue(d["available"])
 
+    def test_opencode_go_usage(self):
+        self.write(".pi/agent/auth.json", {"opencode-go": {"key": "sk-oc-fakekey123456"}})
+        self.fake_http({"https://opencode.ai/zen/go/v1/usage": {"usage": {
+            "rolling": {"status": "ok", "percent": 0, "resetsAt": "2026-12-19T15:37:26.000Z"},
+            "weekly": {"status": "ok", "percent": 41, "resetsAt": "2026-12-21T00:00:00.000Z"},
+            "monthly": {"status": "ok", "percent": 48, "resetsAt": "2027-01-05T15:08:10.000Z"},
+        }}})
+        r = self.mq.ch_opencode_go()
+        self.assertEqual(r["plan"], "OpenCode Go 订阅")
+        self.assertEqual((r["five_hour_pct"], r["seven_day_pct"], r["month_pct"]), (0, 41, 48))
+        self.assertTrue(all(r[f"{k}_reset"] for k in ("five_hour", "seven_day", "month")))
+        self.assertNotIn("limit_reached", r)
+        self.assertRegex(r["account"], r"^key-[0-9a-f]{12}$")
+        self.assertEqual(self.calls[0][1]["Authorization"], "Bearer sk-oc-fakekey123456")
+        self.assertNotIn("sk-oc-fakekey123456", json.dumps(r, ensure_ascii=False))
+
+    def test_opencode_go_limit_reached(self):
+        self.write(".pi/agent/auth.json", {"opencode-go": {"key": "sk-oc-fakekey123456"}})
+        self.fake_http({"https://opencode.ai/zen/go/v1/usage": {"usage": {
+            "rolling": {"status": "limited", "percent": 0},
+            "weekly": {"status": "ok", "percent": 100},
+            "monthly": {},
+        }}})
+        r = self.mq.ch_opencode_go()
+        self.assertTrue(r["limit_reached"])
+        self.assertIsNone(r["month_pct"])
+        self.assertIsNone(r["month_reset"])
+
+    def test_opencode_go_missing_key_is_missing_field(self):
+        self.write(".pi/agent/auth.json", {"deepseek": {"key": "sk-ds-secret123"}})
+        r = self.mq.collect([("opencode-go", self.mq.ch_opencode_go)])["opencode-go"]
+        self.assertEqual(r["code"], "missing_field")
+
+    def test_key_channels_have_hashed_account_without_key(self):
+        self.pi_auth(**{"opencode-go": {"key": "sk-oc-fakekey123456"}})
+        self.fake_http({
+            "https://api.kimi.com/": {"usage": {"used": 1, "limit": 10}},
+            "https://api.deepseek.com/": {"is_available": True, "balance_infos": [{"total_balance": "1", "currency": "CNY"}]},
+            "https://opencode.ai/": {"usage": {}},
+            "https://relay.example.com/api/status": {"data": {"quota_per_unit": 500000}},
+            "https://relay.example.com/api/usage/token": {"data": {"name": "k", "total_used": 0, "unlimited_quota": True}},
+        })
+        self.mq.TL_BASE = "https://relay.example.com"
+        results = {
+            "kimi": self.mq.ch_kimi(), "deepseek": self.mq.ch_deepseek(),
+            "opencode-go": self.mq.ch_opencode_go(), "tokenline": self.mq.ch_tokenline(),
+        }
+        blob = json.dumps(results, ensure_ascii=False)
+        for name, r in results.items():
+            self.assertRegex(r["account"], r"^key-[0-9a-f]{12}$", name)
+        for secret in ("sk-tl-secretkey123", "sk-kimi-secret1", "sk-ds-secret123", "sk-oc-fakekey123456"):
+            self.assertNotIn(secret, blob)
+
+    def test_claude_account_and_codex_account(self):
+        self.write(".claude/.credentials.json", {"claudeAiOauth": {"accessToken": "x", "expiresAt": (time.time() + 3600) * 1000}})
+        self.write(".claude.json", {"oauthAccount": {"accountUuid": "uuid-1", "emailAddress": "a@example.com"}})
+        self.fake_http({"https://api.anthropic.com/": {"five_hour": {"utilization": 5}}})
+        self.assertEqual(self.mq.ch_claude()["account"], "uuid-1")
+        self.write(".claude.json", {"oauthAccount": {"emailAddress": "a@example.com"}})
+        self.assertEqual(self.mq.ch_claude()["account"], "a@example.com")
+        self.write(".claude.json", {})
+        self.assertNotIn("account", self.mq.ch_claude())
+        self.write(".codex/auth.json", {"tokens": {"access_token": "a", "account_id": "acc-9"}})
+        self.fake_http({"https://chatgpt.com/": {"plan_type": "pro", "rate_limit": {}}})
+        self.assertEqual(self.mq.ch_codex()["account"], "acc-9")
+
     def test_claude_expired_and_live(self):
         self.write(".claude/.credentials.json", {"claudeAiOauth": {"accessToken": "x", "expiresAt": 1000}})
         r = self.mq.collect([("claude", self.mq.ch_claude)])["claude"]

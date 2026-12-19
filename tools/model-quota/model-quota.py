@@ -20,6 +20,7 @@
 #              in: set tokenline_base in the config file, otherwise the channel is reported unconfigured.
 #   kimi       api.kimi.com/coding/v1/usages, key from ~/.pi/agent/auth.json      (unofficial endpoint)
 #   deepseek   api.deepseek.com/user/balance, key from ~/.pi/agent/auth.json      (official endpoint)
+#   opencode-go opencode.ai/zen/go/v1/usage, key from ~/.pi/agent/auth.json       (unofficial endpoint)
 #   claude     api.anthropic.com/api/oauth/usage, ~/.claude/.credentials.json     (unofficial endpoint)
 #   codex      chatgpt.com/backend-api/wham/usage, ~/.codex/auth.json             (unofficial endpoint);
 #              falls back to the last rate_limits in local session logs (STALE when past reset)
@@ -41,7 +42,7 @@
 #   timeout = 15
 # Proxy precedence: --proxy > HTTPS_PROXY/https_proxy > config `proxy` > legacy ~/.amail/proxy.
 # The proxy is never auto-detected: a wrong guess would disguise "no proxy" as some other error.
-import base64, concurrent.futures as cf, glob, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, concurrent.futures as cf, glob, hashlib, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 VERSION = "1.0"
@@ -182,6 +183,11 @@ def _pct(used, limit):
         return None
 
 
+def key_account(key):
+    """Stable, non-reversible account id for key-billed channels."""
+    return "key-" + hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
 def scrub(s):
     # Last line of defence: mask token-shaped strings echoed back in error messages.
     return re.sub(r"(sk-|eyJ|Bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", s)
@@ -247,7 +253,7 @@ def ch_tokenline():
     qpu = st["data"].get("quota_per_unit") or 500000
     _, t = http(TL_BASE + "/api/usage/token", {"Authorization": "Bearer " + key})
     d = t["data"]
-    out = {"plan": "按量(new-api)"}
+    out = {"plan": "按量(new-api)", "account": key_account(key)}
     try:
         out.update(_tl_account(key, qpu))
     except Exception as e:
@@ -263,7 +269,8 @@ def ch_kimi():
     key = jload("~/.pi/agent/auth.json")["kimi-coding"]["key"]
     _, d = http("https://api.kimi.com/coding/v1/usages", {"Authorization": "Bearer " + key})
     u = d.get("usage", {})
-    out = {"plan": "Kimi Code 订阅", "week_used_pct": _pct(u.get("used"), u.get("limit")),
+    out = {"plan": "Kimi Code 订阅", "account": key_account(key),
+           "week_used_pct": _pct(u.get("used"), u.get("limit")),
            "week_reset": ts(u.get("resetTime"))}
     for l in d.get("limits", []):
         w = l.get("window", {})
@@ -281,9 +288,44 @@ def ch_deepseek():
     key = jload("~/.pi/agent/auth.json")["deepseek"]["key"]
     _, d = http("https://api.deepseek.com/user/balance", {"Authorization": "Bearer " + key})
     b = (d.get("balance_infos") or [{}])[0]
-    return {"plan": "按量预付", "available": d.get("is_available"),
+    return {"plan": "按量预付", "available": d.get("is_available"), "account": key_account(key),
             "balance": f"{b.get('total_balance')} {b.get('currency')}",
             "granted": b.get("granted_balance"), "topped_up": b.get("topped_up_balance")}
+
+
+def ch_opencode_go():
+    key = jload("~/.pi/agent/auth.json")["opencode-go"]["key"]
+    _, d = http("https://opencode.ai/zen/go/v1/usage", {"Authorization": "Bearer " + key})
+    u = d.get("usage") if isinstance(d, dict) else None
+    u = u if isinstance(u, dict) else {}
+    out = {"plan": "OpenCode Go 订阅", "account": key_account(key)}
+    limit_reached = False
+    windows = (("rolling", "five_hour"), ("weekly", "seven_day"), ("monthly", "month"))
+    for src, prefix in windows:
+        w = u.get(src)
+        w = w if isinstance(w, dict) else {}
+        pct = w.get("percent")
+        out[f"{prefix}_pct"] = pct
+        out[f"{prefix}_reset"] = ts(w.get("resetsAt"))
+        status = w.get("status")
+        if (status is not None and status != "ok") or (isinstance(pct, (int, float)) and pct >= 100):
+            limit_reached = True
+    if limit_reached:
+        out["limit_reached"] = True
+    return out
+
+
+def _claude_account():
+    """Claude OAuth account id from ~/.claude.json; absent file/field means no account."""
+    try:
+        d = jload("~/.claude.json")
+    except Exception:
+        return None
+    oa = d.get("oauthAccount") if isinstance(d, dict) else None
+    if not isinstance(oa, dict):
+        return None
+    v = oa.get("accountUuid") or oa.get("emailAddress")
+    return v if isinstance(v, str) and v else None
 
 
 def ch_claude():
@@ -294,6 +336,9 @@ def ch_claude():
     _, d = http("https://api.anthropic.com/api/oauth/usage",
                 {"Authorization": "Bearer " + c["accessToken"], "anthropic-beta": "oauth-2025-04-20"})
     out = {"plan": f"{c.get('subscriptionType')} / {c.get('rateLimitTier')}"}
+    acct = _claude_account()
+    if acct:
+        out["account"] = acct
     for k in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"):
         w = d.get(k)
         if w:
@@ -313,7 +358,7 @@ def _wham(access, account):
                 {"Authorization": "Bearer " + access, "ChatGPT-Account-Id": account,
                  "User-Agent": "codex_cli_rs/0.157.1"})
     rl = d.get("rate_limit") or {}
-    out = {"plan": d.get("plan_type"), "limit_reached": rl.get("limit_reached")}
+    out = {"plan": d.get("plan_type"), "limit_reached": rl.get("limit_reached"), "account": account}
     for name in ("primary_window", "secondary_window"):
         w = rl.get(name)
         if w:
@@ -353,6 +398,8 @@ def ch_codex():
         return _wham(a["access_token"], a["account_id"])
     except Exception as e:
         fb = _codex_session_fallback()
+        if a.get("account_id"):
+            fb["account"] = a["account_id"]
         fb["live_error"] = scrub(str(e))[:120]
         return fb
 
@@ -439,7 +486,8 @@ def ch_cursor():
 
 
 CHANNELS = [("tokenline", ch_tokenline), ("kimi", ch_kimi), ("deepseek", ch_deepseek),
-            ("claude", ch_claude), ("codex", ch_codex), ("cursor", ch_cursor), ("agy", ch_agy)]
+            ("opencode-go", ch_opencode_go), ("claude", ch_claude), ("codex", ch_codex),
+            ("cursor", ch_cursor), ("agy", ch_agy)]
 
 NET_HINT = re.compile(r"403|unreachable|timed out|urlopen error|Connection (refused|reset)|Name or service", re.I)
 

@@ -25,6 +25,7 @@ logged in. It only reads them inside its own process; nothing is passed on a com
 | `tokenline` | your [new-api](https://github.com/QuantumNous/new-api) relay: `/api/usage/token`, optional `/api/user/self` | key `tokenline.key` in `~/.pi/agent/auth.json`; optional `~/.config/tokenline/access_token` + `user_id` | new-api API |
 | `kimi` | `api.kimi.com/coding/v1/usages` | `kimi-coding.key` in `~/.pi/agent/auth.json` | unofficial |
 | `deepseek` | `api.deepseek.com/user/balance` | `deepseek.key` in `~/.pi/agent/auth.json` | official |
+| `opencode-go` | `opencode.ai/zen/go/v1/usage` | `opencode-go.key` in `~/.pi/agent/auth.json` | unofficial |
 | `claude` | `api.anthropic.com/api/oauth/usage` | `~/.claude/.credentials.json` (Claude Code login) | unofficial |
 | `codex` | `chatgpt.com/backend-api/wham/usage` | `~/.codex/auth.json` (Codex CLI login); falls back to `~/.codex/sessions` logs | unofficial |
 | `cursor` | `cursor.com/api/usage-summary` | `~/.config/cursor/auth.json` (cursor-agent login) | unofficial |

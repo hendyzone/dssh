@@ -1331,7 +1331,6 @@ export default function App() {
                     <PanelDock kind="quota" side={panelLayout.quota.side} onSideChange={next => movePanelToSide("quota", next)}>
                       <QuotaPanel
                         servers={quotaServers}
-                        currentId={t.panes[t.activePane]?.server.id}
                         visible={t.id === activeTabId}
                         onClose={() => togglePanel(t.id, null)}
                       />
