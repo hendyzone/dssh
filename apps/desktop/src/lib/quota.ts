@@ -441,6 +441,11 @@ export function aggregateQuota(reports: ServerQuota[]): AggregateQuota {
       }
     }
   }
+  const nameOrder = new Map<string, number>();
+  channels.forEach((channel, index) => {
+    if (!nameOrder.has(channel.name)) nameOrder.set(channel.name, index);
+  });
+  channels.sort((a, b) => nameOrder.get(a.name)! - nameOrder.get(b.name)!);
   return { channels, failures };
 }
 

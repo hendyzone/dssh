@@ -48,7 +48,7 @@ it("renders channels as remaining percent with colours, reasons and masked accou
   expect(row("codex").className).toContain("quota-ok");
   expect(row("claude")).toBeNull();
   const exceptions = screen.getByRole("region", { name: "异常" });
-  expect(exceptions.textContent).toContain("server-a · claude：access token 已过期");
+  expect(exceptions.textContent).toContain("claude：access token 已过期");
   expect(container.textContent).not.toContain("alice");
   expect(container.textContent).not.toContain("user@example.com");
   expect(within(row("deepseek")).getByText("余额 100.00 CNY")).toBeTruthy();
@@ -82,22 +82,23 @@ it("explains whole-server failures and channel failures in the exceptions sectio
   vi.mocked(invoke).mockResolvedValueOnce({ kind: "noPython" });
   const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
   await flush();
-  expect(container.textContent).toContain("server-a：没有 python3，无法运行额度脚本");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("没有 python3，无法运行额度脚本");
 
   vi.mocked(invoke).mockResolvedValueOnce({ kind: "failed", message: "额度脚本运行失败（退出码 1）" });
   fireEvent.click(screen.getByLabelText("刷新额度"));
   await flush();
-  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a：额度脚本运行失败（退出码 1）");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("额度脚本运行失败（退出码 1）");
 
   vi.mocked(invoke).mockRejectedValueOnce("额度查询超时");
   fireEvent.click(screen.getByLabelText("刷新额度"));
   await flush();
-  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a：额度查询超时");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("额度查询超时");
 
   vi.mocked(invoke).mockResolvedValueOnce({ kind: "ok", body: "not json" });
   fireEvent.click(screen.getByLabelText("刷新额度"));
   await flush();
-  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("server-a：额度脚本输出不是 JSON");
+  expect(screen.getByRole("region", { name: "异常" }).textContent).toContain("额度脚本输出不是 JSON");
 });
 
 it("merges the same account across servers into one card and shows the server count", async () => {
@@ -152,8 +153,15 @@ it("shows only failing servers' prompts in the exceptions section and marks miss
   const { container } = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
   await flush();
   const failures = screen.getByRole("region", { name: "异常" });
-  expect(failures.textContent).toContain("server-a · claude：access token 已过期");
-  expect(failures.textContent).toContain("未设代理");
+  // Grouped per server: the server name appears once in its block with the failures and button.
+  expect(within(failures).getAllByText("server-a")).toHaveLength(1);
+  const groups = failures.querySelectorAll(".quota-exception-group");
+  expect(groups).toHaveLength(1);
+  const group = groups[0] as HTMLElement;
+  expect(group.textContent).toContain("claude：access token 已过期");
+  expect(group.textContent).toContain("未设代理");
+  expect(group.textContent).not.toContain("server-a · claude");
+  expect(within(group).getByLabelText("复制 server-a 的额度提示词")).toBeTruthy();
   expect(screen.queryByLabelText("复制 server-b 的额度提示词")).toBeNull();
   const button = screen.getByLabelText("复制 server-a 的额度提示词");
   fireEvent.click(button);

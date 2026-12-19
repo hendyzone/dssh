@@ -247,10 +247,12 @@ export default function QuotaPanel({
   }
   const latest = Math.max(0, ...inputs.map((i) => i.fetchedAt));
   const failedServerIds = [...new Set(failures.map((f) => f.serverId))];
-  const failedServers = failedServerIds.flatMap((id) => {
+  const failureGroups = failedServerIds.flatMap((id) => {
     const server = servers.find((s) => s.id === id);
     const entry = cache.get(id);
-    return server && entry ? [{ server, entry }] : [];
+    if (!server || !entry) return [];
+    const items = failures.filter((f) => f.serverId === id);
+    return [{ server, entry, items, noProxy: items.some((f) => f.proxy === "none") }];
   });
 
   return (
@@ -300,23 +302,23 @@ export default function QuotaPanel({
             })}
           </ul>
         )}
-        {failures.length > 0 && (
+        {failureGroups.length > 0 && (
           <section className="quota-exceptions" aria-label="异常">
             <h5>异常</h5>
-            <ul className="quota-exception-list">
-              {failures.map((failure, index) => (
-                <li key={`${failure.serverId}:${failure.channel}:${index}`}>
-                  {failure.channel
-                    ? `${failure.server} · ${failure.channel}：${failure.message}`
-                    : `${failure.server}：${failure.message}`}
-                  {failure.proxy === "none" ? " · 未设代理" : ""}
-                </li>
-              ))}
-            </ul>
-            {failedServers.map(({ server, entry }) => (
-              <div key={server.id} className="quota-exception-server">
-                <span>{server.name}</span>
-                <CopyPrompt server={server} entry={entry} />
+            {failureGroups.map(({ server, entry, items, noProxy }) => (
+              <div key={server.id} className="quota-exception-group">
+                <div className="quota-exception-server">
+                  <span className="quota-exception-server-name">{server.name}</span>
+                  {noProxy && <small className="quota-exception-proxy">未设代理</small>}
+                  <CopyPrompt server={server} entry={entry} />
+                </div>
+                <ul className="quota-exception-failures">
+                  {items.map((failure, index) => (
+                    <li key={`${failure.serverId}:${failure.channel}:${index}`}>
+                      {failure.channel ? `${failure.channel}：${failure.message}` : failure.message}
+                    </li>
+                  ))}
+                </ul>
               </div>
             ))}
           </section>

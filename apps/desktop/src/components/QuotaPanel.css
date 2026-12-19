@@ -31,9 +31,12 @@
 .quota-empty{color:var(--ui-muted)}
 .quota-exceptions{margin-top:14px;padding-top:8px;border-top:1px solid var(--ui-border)}
 .quota-exceptions h5{margin:0 0 6px;font-size:12px;font-weight:normal;color:var(--ui-muted)}
-.quota-exception-list{list-style:none;margin:0;padding:0;font-size:12px;color:var(--ui-danger);overflow-wrap:anywhere}
-.quota-exception-server{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
-.quota-exception-server .quota-copy{margin:0}
+.quota-exception-group+.quota-exception-group{margin-top:8px}
+.quota-exception-server{display:flex;align-items:center;gap:8px;padding:4px 0}
+.quota-exception-server-name{flex-shrink:0}
+.quota-exception-proxy{color:var(--ui-muted);flex-shrink:0;font-size:11px}
+.quota-exception-failures{list-style:none;margin:0;padding:0;font-size:12px;color:var(--ui-danger);overflow-wrap:anywhere}
 .quota-panel .quota-copy{margin:0 0 8px auto;display:flex;gap:4px}
+.quota-panel .quota-exception-server .quota-copy{margin:0 0 0 auto;flex-shrink:0}
 .quota-copy-fallback{display:flex;flex-direction:column;gap:4px;margin:0 4px 8px;color:var(--ui-danger)}
 .quota-copy-fallback textarea{min-height:120px;font:inherit;font-size:11px;background:var(--ui-panel);color:var(--ui-fg);border:1px solid var(--ui-border);border-radius:6px}

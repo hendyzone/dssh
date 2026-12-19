@@ -324,8 +324,27 @@ describe("aggregateQuota", () => {
     ]);
     expect(channels.map((c) => [c.name, c.account, c.servers])).toEqual([
       ["claude", "key-111111111111", ["s1"]],
-      ["kimi", "key-222222222222", ["s1"]],
       ["claude", "key-333333333333", ["s2"]],
+      ["kimi", "key-222222222222", ["s1"]],
+    ]);
+  });
+
+  it("keeps cards of the same channel name adjacent in first-appearance order", () => {
+    const { channels } = aggregateQuota([
+      input("s1", 100, {
+        "opencode-go": { ok: true, account: "key-aaaa1111aaaa", five_hour_pct: 10 },
+        agy: { ok: true, pools: [] },
+      }),
+      input("s2", 200, {
+        agy: { ok: true, pools: [] },
+        "opencode-go": { ok: true, account: "key-bbbb2222bbbb", five_hour_pct: 20 },
+      }),
+    ]);
+    expect(channels.map((c) => [c.name, c.account ?? c.servers[0]])).toEqual([
+      ["opencode-go", "key-aaaa1111aaaa"],
+      ["opencode-go", "key-bbbb2222bbbb"],
+      ["agy", "s1"],
+      ["agy", "s2"],
     ]);
   });
 
