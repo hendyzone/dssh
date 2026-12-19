@@ -268,16 +268,26 @@ def ch_tokenline():
 def ch_kimi():
     key = jload("~/.pi/agent/auth.json")["kimi-coding"]["key"]
     _, d = http("https://api.kimi.com/coding/v1/usages", {"Authorization": "Bearer " + key})
-    u = d.get("usage", {})
-    out = {"plan": "Kimi Code 订阅", "account": key_account(key),
-           "week_used_pct": _pct(u.get("used"), u.get("limit")),
-           "week_reset": ts(u.get("resetTime"))}
-    for l in d.get("limits", []):
-        w = l.get("window", {})
-        det = l.get("detail", {})
-        tag = f"{w.get('duration')}{'m' if 'MINUTE' in w.get('timeUnit', '') else w.get('timeUnit', '')}"
-        out[f"win_{tag}_used_pct"] = _pct(det.get("used"), det.get("limit"))
-        out[f"win_{tag}_reset"] = ts(det.get("resetTime"))
+    usages = d.get("usages") if isinstance(d.get("usages"), dict) else {}
+    out = {"plan": "Kimi Code 订阅", "account": key_account(key)}
+
+    def used_ratio(name):
+        block = usages.get(name)
+        block = block if isinstance(block, dict) else {}
+        ratio = block.get("used_ratio")
+        try:
+            return round(float(ratio) * 100, 1) if ratio is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def reset_time(name):
+        block = usages.get(name)
+        block = block if isinstance(block, dict) else {}
+        return ts(block.get("reset_time"))
+
+    for field, prefix in (("limit_5h", "five_hour"), ("limit_month_total", "month"), ("limit_month_code", "month_code")):
+        out[f"{prefix}_pct"] = used_ratio(field)
+        out[f"{prefix}_reset"] = reset_time(field)
     bw = d.get("booster_wallet") or {}
     if bw.get("monthlyUsed"):
         out["booster_month_used_cny"] = int(bw["monthlyUsed"].get("priceInCents", 0)) / 100

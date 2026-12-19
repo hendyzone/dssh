@@ -41,7 +41,7 @@ pub struct ConnectParams {
     pub tmux_workdir: Option<String>,
 }
 
-type ClientHandle = russh::client::Handle<SshHandler>;
+pub(crate) type ClientHandle = russh::client::Handle<SshHandler>;
 type WriteHalf = russh::ChannelWriteHalf<russh::client::Msg>;
 
 /// 供 sftp/forward/monitor 等模块共享的连接句柄

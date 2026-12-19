@@ -21,29 +21,36 @@ import "./QuotaPanel.css";
 export interface QuotaServer {
   id: string;
   name: string;
-  sessionId: string;
+  sessionId?: string;
 }
 
 type Entry =
   | { state: "ok"; report: QuotaReport; fetchedAt: number }
   | { state: "noPython"; fetchedAt: number }
-  | { state: "error"; message: string; fetchedAt: number };
+  | { state: "error"; message: string; fetchedAt: number }
+  | { state: "unreachable"; message: string; fetchedAt: number };
 
 type RemoteResult =
   | { kind: "ok"; body: string }
   | { kind: "noPython" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string }
+  | { kind: "unreachable"; message: string };
+
+const MAX_CONCURRENCY = 4;
 
 /** Results survive closing the panel so reopening within 5 minutes does not re-query. */
 const cache = new Map<string, Entry>();
 export const resetQuotaCache = () => cache.clear();
 
-async function fetchQuota(sessionId: string): Promise<Entry> {
+async function fetchQuota(server: QuotaServer): Promise<Entry> {
   const fetchedAt = Date.now();
   try {
-    const result = await invoke<RemoteResult>("quota_fetch", { sessionId });
+    const result = server.sessionId
+      ? await invoke<RemoteResult>("quota_fetch", { sessionId: server.sessionId })
+      : await invoke<RemoteResult>("quota_fetch_saved", { serverId: server.id });
     if (result.kind === "noPython") return { state: "noPython", fetchedAt };
     if (result.kind === "failed") return { state: "error", message: result.message, fetchedAt };
+    if (result.kind === "unreachable") return { state: "unreachable", message: result.message, fetchedAt };
     return { state: "ok", report: parseQuotaReport(result.body), fetchedAt };
   } catch (reason) {
     return {
@@ -179,27 +186,30 @@ export default function QuotaPanel({
 
   const targetsRef = useRef(servers);
   targetsRef.current = servers;
-  const targetsKey = servers.map((s) => `${s.id}:${s.sessionId}`).join("|");
+  const targetsKey = servers.map((s) => `${s.id}:${s.sessionId ?? ""}`).join("|");
 
   const refresh = useCallback(async (force: boolean) => {
     const now = Date.now();
     const due = targetsRef.current.filter(
-      (s) => s.sessionId && !inflight.current.has(s.id) && (force || quotaStale(cache.get(s.id)?.fetchedAt, now)),
+      (s) => !inflight.current.has(s.id) && (force || quotaStale(cache.get(s.id)?.fetchedAt, now)),
     );
     if (!due.length) return;
     due.forEach((s) => inflight.current.add(s.id));
     setLoading(new Set(inflight.current));
-    await Promise.all(
-      due.map(async (s) => {
-        const entry = await fetchQuota(s.sessionId);
-        cache.set(s.id, entry);
-        inflight.current.delete(s.id);
+    let next = 0;
+    const run = async () => {
+      while (next < due.length) {
+        const server = due[next++];
+        const entry = await fetchQuota(server);
+        cache.set(server.id, entry);
+        inflight.current.delete(server.id);
         if (mounted.current) {
           setLoading(new Set(inflight.current));
           setRevision((v) => v + 1);
         }
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENCY, due.length) }, run));
   }, []);
 
   // Poll only while the panel is shown and the window is visible.
@@ -235,9 +245,12 @@ export default function QuotaPanel({
     if (entry.state === "noPython") {
       return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "noPython" as const }];
     }
+    if (entry.state === "unreachable") {
+      return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "unreachable" as const, message: entry.message }];
+    }
     return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "error" as const, message: entry.message }];
   });
-  const { channels, failures } = aggregateQuota(inputs);
+  const { channels, failures, unreachable } = aggregateQuota(inputs);
   const accountsByName = new Map<string, Set<string>>();
   for (const channel of channels) {
     if (!channel.account) continue;
@@ -285,7 +298,7 @@ export default function QuotaPanel({
         {servers.length > 0 && inputs.length === 0 && loading.size > 0 && (
           <p className="workspace-hint">正在查询各家接口，约需十几秒…</p>
         )}
-        {servers.length > 0 && inputs.length > 0 && channels.length === 0 && (
+        {servers.length > 0 && inputs.length > 0 && channels.length === 0 && failures.length === 0 && unreachable.length === 0 && (
           <p className="quota-empty">已连接的服务器没有可查的额度通道</p>
         )}
         {channels.length > 0 && (
@@ -302,9 +315,12 @@ export default function QuotaPanel({
             })}
           </ul>
         )}
-        {failureGroups.length > 0 && (
+        {(failureGroups.length > 0 || unreachable.length > 0) && (
           <section className="quota-exceptions" aria-label="异常">
             <h5>异常</h5>
+            {unreachable.length > 0 && (
+              <p className="quota-unreachable">连不上：{unreachable.join("、")}</p>
+            )}
             {failureGroups.map(({ server, entry, items, noProxy }) => (
               <div key={server.id} className="quota-exception-group">
                 <div className="quota-exception-server">

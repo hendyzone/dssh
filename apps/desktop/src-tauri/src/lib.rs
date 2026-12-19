@@ -229,6 +229,7 @@ pub fn run() {
             taskboard::taskboard_get,
             taskboard::taskboard_open,
             quota::quota_fetch,
+            quota::quota_fetch_saved,
             claude::claude_status,
             ai::ai_status,
             ai::ai_setup,
