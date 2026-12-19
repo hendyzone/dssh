@@ -70,6 +70,8 @@ export interface AppSettings {
   touchpadInertiaFilter?: boolean;
   /** 左右图标栏：每个面板的侧别、顺序与显示；缺省用注册表默认值。 */
   panelLayout?: Record<string, {side: "left" | "right"; hidden: boolean; order: number}>;
+  /** 额度面板要查询的服务器 id；未设置（undefined）表示查询全部已保存的远程服务器。 */
+  quotaServerIds?: string[];
 }
 
 /** GitHub 仓库连通性检查结果（PAT 不会返回到前端或界面回显）。 */

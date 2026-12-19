@@ -1,6 +1,8 @@
 import type { ServerEntry, SessionInfo, TabInfo } from "../types";
 
-export const sameSshEndpoint=(a:ServerEntry,b:ServerEntry)=>
+export type SshEndpoint = Pick<ServerEntry, "kind" | "host" | "port" | "username">;
+
+export const sameSshEndpoint=(a:SshEndpoint,b:SshEndpoint)=>
   (a.kind === "local") === (b.kind === "local") &&
   a.host.trim().toLowerCase()===b.host.trim().toLowerCase()&&a.port===b.port&&a.username===b.username;
 

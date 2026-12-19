@@ -2,12 +2,16 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import QuotaPanel, { resetQuotaCache } from "../src/components/QuotaPanel";
+import { loadSettings, saveSettings } from "../src/store";
 import fixture from "./fixtures/quota.json?raw";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-const one = [{ id: "s1", name: "server-a", sessionId: "ssh-1" }];
-const two = [...one, { id: "s2", name: "server-b", sessionId: "ssh-2" }];
+const srv = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id, name, host: `${id}.local`, port: 22, username: "deng", ...extra,
+});
+const one = [srv("s1", "server-a", { sessionId: "ssh-1" })];
+const two = [...one, srv("s2", "server-b", { sessionId: "ssh-2" })];
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const setHidden = (hidden: boolean) => {
@@ -17,6 +21,7 @@ const setHidden = (hidden: boolean) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  localStorage.clear();
   resetQuotaCache();
   vi.mocked(invoke).mockResolvedValue({ kind: "ok", body: fixture });
 });
@@ -47,8 +52,8 @@ it("renders channels as remaining percent with colours, reasons and masked accou
   expect(within(row("kimi")).getByText("未知")).toBeTruthy();
   expect(row("codex").className).toContain("quota-ok");
   expect(row("claude")).toBeNull();
-  const exceptions = screen.getByRole("region", { name: "异常" });
-  expect(exceptions.textContent).toContain("claude：access token 已过期");
+  expect(screen.queryByRole("region", { name: "异常" })).toBeNull();
+  expect(container.textContent).not.toContain("access token 已过期");
   expect(container.textContent).not.toContain("alice");
   expect(container.textContent).not.toContain("user@example.com");
   expect(within(row("deepseek")).getByText("余额 100.00 CNY")).toBeTruthy();
@@ -141,7 +146,7 @@ it("shows only failing servers' prompts in the exceptions section and marks miss
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const failing = JSON.stringify({ meta: { proxy: "none" }, channels: {
-    claude: { ok: false, code: "token_expired", error: "access token 已过期" },
+    claude: { ok: false, code: "error", error: "接口报错" },
   } });
   const healthy = JSON.stringify({ meta: { proxy: "set" }, channels: {
     kimi: { ok: true, five_hour_pct: 10 },
@@ -158,7 +163,7 @@ it("shows only failing servers' prompts in the exceptions section and marks miss
   const groups = failures.querySelectorAll(".quota-exception-group");
   expect(groups).toHaveLength(1);
   const group = groups[0] as HTMLElement;
-  expect(group.textContent).toContain("claude：access token 已过期");
+  expect(group.textContent).toContain("claude：接口报错");
   expect(group.textContent).toContain("未设代理");
   expect(group.textContent).not.toContain("server-a · claude");
   expect(within(group).getByLabelText("复制 server-a 的额度提示词")).toBeTruthy();
@@ -168,7 +173,7 @@ it("shows only failing servers' prompts in the exceptions section and marks miss
   await flush();
   expect(writeText).toHaveBeenCalledTimes(1);
   const prompt = writeText.mock.calls[0][0] as string;
-  expect(prompt).toContain("登录令牌已过期（claude）");
+  expect(prompt).toContain("其他错误（claude");
   expect(prompt).not.toContain("example.com");
   expect(prompt).not.toContain("abcdefghijklmnop");
   expect(button.textContent).toContain("已复制");
@@ -229,7 +234,7 @@ it("polls every five minutes only while visible and stops on unmount", async () 
 });
 
 it("queries saved servers without a session through quota_fetch_saved and caps concurrency at 4", async () => {
-  const six = Array.from({ length: 6 }, (_, i) => ({ id: `s${i + 1}`, name: `server-${i + 1}` }));
+  const six = Array.from({ length: 6 }, (_, i) => srv(`s${i + 1}`, `server-${i + 1}`));
   let active = 0;
   let maxActive = 0;
   const resolvers: (() => void)[] = [];
@@ -259,16 +264,20 @@ it("queries saved servers without a session through quota_fetch_saved and caps c
   expect(container.textContent).toContain("6 台服务器");
 });
 
-it("lists unreachable servers on one grey line without a copy prompt", async () => {
+it("folds unreachable servers into one grey line and lists names only after expanding", async () => {
   vi.mocked(invoke).mockResolvedValue({ kind: "unreachable", message: "需要先手动连接一次并保存口令" });
-  const { container } = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  const seven = Array.from({ length: 7 }, (_, i) => srv(`u${i + 1}`, `server-${i + 1}`));
+  const { container } = render(<QuotaPanel servers={seven} visible onClose={() => {}} />);
   await flush();
   const exceptions = screen.getByRole("region", { name: "异常" });
-  expect(exceptions.textContent).toContain("连不上：server-a、server-b");
+  expect(exceptions.textContent).toContain("7 台连不上");
+  expect(exceptions.textContent).not.toContain("server-1");
+  expect(exceptions.textContent).not.toContain("server-7");
   expect(exceptions.textContent).not.toContain("需要先手动连接");
   expect(container.querySelectorAll(".quota-exception-group")).toHaveLength(0);
-  expect(screen.queryByLabelText("复制 server-a 的额度提示词")).toBeNull();
-  expect(screen.queryByLabelText("复制 server-b 的额度提示词")).toBeNull();
+  expect(screen.queryByLabelText("复制 server-1 的额度提示词")).toBeNull();
+  fireEvent.click(within(exceptions).getByText("7 台连不上"));
+  expect(exceptions.textContent).toContain("server-1、server-2、server-3、server-4、server-5、server-6、server-7");
 });
 
 it("hides not_installed channels and renders kimi month_code on the secondary line", async () => {
@@ -294,4 +303,143 @@ it("reuses a fresh result when the panel is reopened", async () => {
   await flush();
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(screen.getByText(/更新于/)).toBeTruthy();
+});
+
+
+it("dedupes connections sharing an ssh endpoint and prefers the one with an open pane", async () => {
+  const servers = [
+    srv("s1", "dup-1", { host: "SAME.local", port: 22, username: "deng" }),
+    srv("s2", "dup-2", { host: "same.local", port: 22, username: "deng", sessionId: "ssh-2" }),
+    srv("s3", "other", { host: "other.local", port: 22, username: "deng" }),
+  ];
+  const { container } = render(<QuotaPanel servers={servers} visible onClose={() => {}} />);
+  await flush();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-2" });
+  expect(invoke).toHaveBeenCalledWith("quota_fetch_saved", { serverId: "s3" });
+  expect(container.textContent).toContain("2 台服务器");
+});
+
+it("keeps only the newest report per machine id and drops the older one entirely", async () => {
+  const body = (pct: number, extra: Record<string, unknown> = {}) => JSON.stringify({ meta: { proxy: "set", machine: "m-same" }, channels: {
+    cursor: { ok: true, total_pct: pct },
+    ...extra,
+  } });
+  let tick = 1000;
+  const spy = vi.spyOn(Date, "now").mockImplementation(() => (tick += 100));
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const serverId = (args as { serverId?: string }).serverId;
+    if (serverId === "s1") return { kind: "ok", body: body(10, { kimi: { ok: false, code: "error", error: "old failure" } }) };
+    if (serverId === "s2") return { kind: "ok", body: body(40) };
+    return { kind: "ok", body: JSON.stringify({ meta: { proxy: "set", machine: "m-other" }, channels: {
+      cursor: { ok: true, total_pct: 20 },
+    } }) };
+  });
+  const servers = [srv("s1", "server-a"), srv("s2", "server-b"), srv("s3", "server-c")];
+  const { container } = render(<QuotaPanel servers={servers} visible onClose={() => {}} />);
+  await flush();
+  spy.mockRestore();
+  const rows = [...container.querySelectorAll('[data-channel="cursor"]')] as HTMLElement[];
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("60%")).toBeTruthy();
+  expect(within(rows[0]).getByText("server-a")).toBeTruthy();
+  expect(within(rows[1]).getByText("80%")).toBeTruthy();
+  expect(container.querySelector(".quota-list")!.textContent).not.toContain("server-b");
+  expect(screen.queryByRole("region", { name: "异常" })).toBeNull();
+  expect(container.textContent).toContain("2 台服务器");
+});
+
+it("merges agy of the same account across machines into a single card", async () => {
+  const body = (client: string) => JSON.stringify({ meta: { proxy: "set", machine: `m-${client}` }, channels: {
+    agy: { ok: true, account: "ab…@example.com", pools: [
+      { pool: "Gemini Models", pool_id: "gemini", limit: "week", left_pct: 80 },
+      { pool: "Claude and GPT models", pool_id: "claude_gpt", limit: "week", left_pct: 50 },
+    ] },
+  } });
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const serverId = (args as { serverId?: string }).serverId;
+    return { kind: "ok", body: body(serverId) };
+  });
+  const { container } = render(<QuotaPanel servers={[srv("s1", "server-a"), srv("s2", "server-b")]} visible onClose={() => {}} />);
+  await flush();
+  const rows = [...container.querySelectorAll('[data-channel="agy"]')] as HTMLElement[];
+  expect(rows).toHaveLength(1);
+  expect(within(rows[0]).getByText("2 台：server-a、server-b")).toBeTruthy();
+});
+
+it("hides token_expired channels from cards and exceptions", async () => {
+  vi.mocked(invoke).mockResolvedValue({ kind: "ok", body: JSON.stringify({ meta: { proxy: "set" }, channels: {
+    claude: { ok: false, code: "token_expired", error: "access token 已过期" },
+    kimi: { ok: true, five_hour_pct: 10 },
+  } }) });
+  const { container } = render(<QuotaPanel servers={one} visible onClose={() => {}} />);
+  await flush();
+  expect(container.querySelector('[data-channel="claude"]')).toBeNull();
+  expect(screen.queryByRole("region", { name: "异常" })).toBeNull();
+});
+
+it("queries all servers when quotaServerIds is unset", async () => {
+  render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  await flush();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-1" });
+  expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-2" });
+});
+
+it("selects servers in the panel, persists the choice and queries newly checked servers immediately", async () => {
+  saveSettings({ ...loadSettings(), quotaServerIds: ["s1"] });
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const sessionId = (args as { sessionId?: string }).sessionId;
+    return { kind: "ok", body: JSON.stringify({ meta: { proxy: "set" }, channels: {
+      cursor: { ok: true, total_pct: sessionId === "ssh-1" ? 10 : 20 },
+    } }) };
+  });
+  const view = render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  await flush();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-1" });
+  expect(view.container.textContent).toContain("1 台服务器");
+
+  fireEvent.click(screen.getByLabelText("选择服务器"));
+  const dialog = screen.getByRole("dialog", { name: "选择服务器" });
+  const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+  expect(boxes.map((b) => (b.closest("label")?.textContent ?? "").trim())).toEqual(["server-a", "server-b"]);
+  expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+
+  fireEvent.click(within(dialog).getByLabelText("server-b"));
+  await flush();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-2" });
+  expect(loadSettings().quotaServerIds).toEqual(["s1", "s2"]);
+  expect(view.container.textContent).toContain("2 台服务器");
+
+  fireEvent.click(within(dialog).getByLabelText("server-a"));
+  await flush();
+  expect(loadSettings().quotaServerIds).toEqual(["s2"]);
+  expect(view.container.textContent).toContain("1 台服务器");
+  const remainingRows = [...view.container.querySelectorAll('[data-channel="cursor"]')] as HTMLElement[];
+  expect(remainingRows).toHaveLength(1);
+  expect(within(remainingRows[0]).getByText("server-b")).toBeTruthy();
+  expect(view.container.querySelector(".quota-list")!.textContent).not.toContain("server-a");
+  expect(invoke).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(within(dialog).getByText("全选"));
+  await flush();
+  expect(loadSettings().quotaServerIds).toEqual(["s1", "s2"]);
+  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(invoke).toHaveBeenLastCalledWith("quota_fetch", { sessionId: "ssh-1" });
+
+  fireEvent.click(within(dialog).getByText("完成"));
+  expect(screen.queryByRole("dialog", { name: "选择服务器" })).toBeNull();
+  view.unmount();
+
+  // Persisted choice survives a fresh panel: unchecking s2 leaves only s1 queried.
+  resetQuotaCache();
+  vi.mocked(invoke).mockClear();
+  const saved = loadSettings();
+  saveSettings({ ...saved, quotaServerIds: ["s1"] });
+  render(<QuotaPanel servers={two} visible onClose={() => {}} />);
+  await flush();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("quota_fetch", { sessionId: "ssh-1" });
 });

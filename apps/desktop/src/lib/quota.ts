@@ -8,6 +8,8 @@
  * `pools` array. Everything here is converted to "剩余%" so the panel reads one way.
  */
 
+import { sameSshEndpoint, type SshEndpoint } from "./tmuxTabs";
+
 export type QuotaLevel = "ok" | "warn" | "danger" | "unknown" | "fail";
 
 export interface QuotaWindow {
@@ -64,6 +66,8 @@ export interface QuotaReport {
   proxy: string;
   /** `set` / `none` when the script reports whether the tokenline relay address is configured. */
   tokenlineBase?: string;
+  /** Hashed machine identity (`m-…`) shared by repeated connections to the same machine. */
+  machine?: string;
   channels: QuotaChannel[];
   /** Channels hidden because they are not configured or lack valid credentials. */
   inactive: string[];
@@ -322,7 +326,7 @@ export function failureCode(channel: QuotaChannel): string {
 }
 
 /** Failure codes that mean "this machine does not use this channel", hidden from the panel. */
-const INACTIVE_CODES = new Set(["no_credentials", "missing_field", "not_configured", "http_401", "not_installed"]);
+const INACTIVE_CODES = new Set(["no_credentials", "missing_field", "not_configured", "http_401", "not_installed", "token_expired"]);
 
 /** Parse the full quota script JSON. Throws a user-facing message when the shape is wrong. */
 export function parseQuotaReport(input: string | unknown): QuotaReport {
@@ -346,11 +350,13 @@ export function parseQuotaReport(input: string | unknown): QuotaReport {
     }
     channels.push(channel);
   }
+  const machine = text(meta.machine);
   return {
     host: text(meta.host) ?? "",
     at: text(meta.at) ?? "",
     proxy: text(meta.proxy) ?? "",
     tokenlineBase: text(meta.tokenline_base),
+    ...(machine ? { machine } : {}),
     channels,
     inactive,
   };
@@ -387,6 +393,57 @@ export interface AggregateQuota {
   failures: QuotaFailure[];
   /** Display names of servers that could not be reached; not part of `failures`. */
   unreachable: string[];
+}
+
+export interface EndpointServer extends SshEndpoint {
+  id: string;
+  name?: string;
+  sessionId?: string;
+}
+
+/**
+ * Keep one connection per SSH endpoint (host, port, username). A connection with an open pane
+ * (sessionId) wins; otherwise the first one in server order is kept. Output keeps first-seen order.
+ */
+export function dedupeByEndpoint<T extends EndpointServer>(servers: T[]): T[] {
+  const groups: { first: T; chosen: T }[] = [];
+  for (const server of servers) {
+    const group = groups.find((g) => sameSshEndpoint(g.first, server));
+    if (!group) {
+      groups.push({ first: server, chosen: server });
+    } else if (!group.chosen.sessionId && server.sessionId) {
+      group.chosen = server;
+    }
+  }
+  return groups.map((g) => g.chosen);
+}
+
+/**
+ * Drop reports from the same physical machine (same `meta.machine`) except the newest one.
+ * The kept entry keeps the display name of the first server in server order. Reports without a
+ * machine id are left alone.
+ */
+export function dedupeByMachine(reports: ServerQuota[]): ServerQuota[] {
+  const kept: ServerQuota[] = [];
+  const byMachine = new Map<string, number>();
+  for (const item of reports) {
+    const machine = item.state === "ok" ? item.report?.machine : undefined;
+    if (!machine) {
+      kept.push(item);
+      continue;
+    }
+    const index = byMachine.get(machine);
+    if (index === undefined) {
+      byMachine.set(machine, kept.length);
+      kept.push(item);
+      continue;
+    }
+    const current = kept[index];
+    if (item.fetchedAt > current.fetchedAt) {
+      kept[index] = { ...item, server: current.server, name: current.name };
+    }
+  }
+  return kept;
 }
 
 /**
