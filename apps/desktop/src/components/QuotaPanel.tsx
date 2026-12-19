@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, RefreshCw } from "lucide-react";
+import { Copy, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Button } from "./ui/button";
 import { IconClose } from "./Icons";
 import {
   aggregateQuota,
   channelStatus,
+  dedupeByEndpoint,
+  dedupeByMachine,
   maskAccount,
   parseQuotaReport,
   quotaLevel,
@@ -16,12 +18,17 @@ import {
   type ServerQuota,
 } from "../lib/quota";
 import { quotaPrompt, type QuotaPromptInput } from "../lib/quotaPrompt";
+import { loadSettings, saveSettings } from "../store";
 import "./QuotaPanel.css";
 
 export interface QuotaServer {
   id: string;
   name: string;
   sessionId?: string;
+  kind?: "local";
+  host: string;
+  port: number;
+  username: string;
 }
 
 type Entry =
@@ -168,10 +175,14 @@ export default function QuotaPanel({
   servers,
   visible,
   onClose,
+  quotaServerIds,
+  onQuotaServerIdsChange,
 }: {
   servers: QuotaServer[];
   visible: boolean;
   onClose: () => void;
+  quotaServerIds?: string[];
+  onQuotaServerIdsChange?: (ids: string[]) => void;
 }) {
   const [, setRevision] = useState(0);
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
@@ -184,15 +195,34 @@ export default function QuotaPanel({
     };
   }, []);
 
-  const targetsRef = useRef(servers);
-  targetsRef.current = servers;
-  const targetsKey = servers.map((s) => `${s.id}:${s.sessionId ?? ""}`).join("|");
+  const [localIds, setLocalIds] = useState<string[] | undefined>(() => loadSettings().quotaServerIds);
+  const ids = onQuotaServerIdsChange ? quotaServerIds : localIds;
+  const writeIds = useCallback(
+    (next: string[]) => {
+      if (onQuotaServerIdsChange) {
+        onQuotaServerIdsChange(next);
+        return;
+      }
+      setLocalIds(next);
+      saveSettings({ ...loadSettings(), quotaServerIds: next });
+    },
+    [onQuotaServerIdsChange],
+  );
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [showUnreachable, setShowUnreachable] = useState(false);
 
-  const refresh = useCallback(async (force: boolean) => {
-    const now = Date.now();
-    const due = targetsRef.current.filter(
-      (s) => !inflight.current.has(s.id) && (force || quotaStale(cache.get(s.id)?.fetchedAt, now)),
-    );
+  const selectedServers = useMemo(
+    () => (ids === undefined ? servers : servers.filter((s) => ids.includes(s.id))),
+    [servers, ids],
+  );
+  const endpointServers = useMemo(() => dedupeByEndpoint(selectedServers), [selectedServers]);
+
+  const targetsRef = useRef(endpointServers);
+  targetsRef.current = endpointServers;
+  const targetsKey = endpointServers.map((s) => `${s.id}:${s.sessionId ?? ""}`).join("|");
+
+  const runFetch = useCallback(async (list: QuotaServer[]) => {
+    const due = list.filter((s) => !inflight.current.has(s.id));
     if (!due.length) return;
     due.forEach((s) => inflight.current.add(s.id));
     setLoading(new Set(inflight.current));
@@ -211,6 +241,17 @@ export default function QuotaPanel({
     };
     await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENCY, due.length) }, run));
   }, []);
+
+  const refresh = useCallback(
+    async (force: boolean) => {
+      const now = Date.now();
+      const due = targetsRef.current.filter(
+        (s) => !inflight.current.has(s.id) && (force || quotaStale(cache.get(s.id)?.fetchedAt, now)),
+      );
+      await runFetch(due);
+    },
+    [runFetch],
+  );
 
   // Poll only while the panel is shown and the window is visible.
   useEffect(() => {
@@ -236,7 +277,27 @@ export default function QuotaPanel({
     };
   }, [visible, targetsKey, refresh]);
 
-  const inputs: ServerQuota[] = servers.flatMap((s): ServerQuota[] => {
+  const isChecked = (id: string) => ids === undefined || ids.includes(id);
+  const applySelection = (nextSelected: QuotaServer[], added: QuotaServer[]) => {
+    const orderedIds = servers.filter((s) => nextSelected.some((x) => x.id === s.id)).map((s) => s.id);
+    writeIds(orderedIds);
+    if (!added.length) return;
+    const reps = dedupeByEndpoint(servers.filter((s) => orderedIds.includes(s.id)));
+    const addedReps = reps.filter((r) => added.some((a) => a.id === r.id));
+    if (addedReps.length) void runFetch(addedReps);
+  };
+  const toggleServer = (server: QuotaServer) => {
+    const currently = servers.filter((s) => isChecked(s.id));
+    const isOn = isChecked(server.id);
+    const nextSelected = isOn ? currently.filter((s) => s.id !== server.id) : [...currently, server];
+    applySelection(nextSelected, isOn ? [] : [server]);
+  };
+  const selectAll = () => {
+    const added = servers.filter((s) => !isChecked(s.id));
+    applySelection(servers, added);
+  };
+
+  const inputs: ServerQuota[] = endpointServers.flatMap((s): ServerQuota[] => {
     const entry = cache.get(s.id);
     if (!entry) return [];
     if (entry.state === "ok") {
@@ -250,7 +311,8 @@ export default function QuotaPanel({
     }
     return [{ server: s.id, name: s.name, fetchedAt: entry.fetchedAt, state: "error" as const, message: entry.message }];
   });
-  const { channels, failures, unreachable } = aggregateQuota(inputs);
+  const dedupedInputs = dedupeByMachine(inputs);
+  const { channels, failures, unreachable } = aggregateQuota(dedupedInputs);
   const accountsByName = new Map<string, Set<string>>();
   for (const channel of channels) {
     if (!channel.account) continue;
@@ -258,47 +320,82 @@ export default function QuotaPanel({
     set.add(channel.account);
     accountsByName.set(channel.name, set);
   }
-  const latest = Math.max(0, ...inputs.map((i) => i.fetchedAt));
+  const latest = Math.max(0, ...dedupedInputs.map((i) => i.fetchedAt));
   const failedServerIds = [...new Set(failures.map((f) => f.serverId))];
   const failureGroups = failedServerIds.flatMap((id) => {
-    const server = servers.find((s) => s.id === id);
+    const server = endpointServers.find((s) => s.id === id);
     const entry = cache.get(id);
     if (!server || !entry) return [];
     const items = failures.filter((f) => f.serverId === id);
     return [{ server, entry, items, noProxy: items.some((f) => f.proxy === "none") }];
   });
+  const loadingTargets = endpointServers.filter((s) => loading.has(s.id)).length;
+
+  // Reset the folded list once no server is unreachable anymore.
+  useEffect(() => {
+    if (unreachable.length === 0) setShowUnreachable(false);
+  }, [unreachable.length]);
 
   return (
     <aside className="workspace-panel quota-panel">
       <header data-panel-drag-handle tabIndex={0}>
         <strong>模型额度</strong>
         <small className="quota-header-summary">
-          {loading.size > 0
-            ? `查询中 ${loading.size}/${servers.length}…`
-            : `${servers.length} 台服务器${latest ? ` · 更新于 ${clock(latest)}` : ""}`}
+          {loadingTargets > 0
+            ? `查询中 ${loadingTargets}/${endpointServers.length}…`
+            : `${dedupedInputs.length} 台服务器${latest ? ` · 更新于 ${clock(latest)}` : ""}`}
         </small>
         <span className="quota-header-actions">
           <Button
             variant="ghost"
             size="icon-sm"
+            title="选择服务器"
+            aria-label="选择服务器"
+            onClick={() => setPickerOpen((open) => !open)}
+          >
+            <SlidersHorizontal size={14} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
             title="刷新"
             aria-label="刷新额度"
-            disabled={loading.size > 0 || servers.length === 0}
+            disabled={loadingTargets > 0 || endpointServers.length === 0}
             onClick={() => void refresh(true)}
           >
-            <RefreshCw size={14} className={loading.size ? "quota-spin" : ""} />
+            <RefreshCw size={14} className={loadingTargets ? "quota-spin" : ""} />
           </Button>
           <Button variant="ghost" size="icon-sm" title="关闭" onClick={onClose}>
             <IconClose />
           </Button>
         </span>
       </header>
+      {pickerOpen && (
+        <div className="quota-picker" role="dialog" aria-label="选择服务器">
+          <div className="quota-picker-list">
+            {servers.map((server) => (
+              <label key={server.id} className="quota-picker-item">
+                <input
+                  type="checkbox"
+                  checked={isChecked(server.id)}
+                  onChange={() => toggleServer(server)}
+                />
+                <span>{server.name}</span>
+              </label>
+            ))}
+          </div>
+          <div className="quota-picker-actions">
+            <Button variant="ghost" size="sm" onClick={selectAll}>全选</Button>
+            <Button variant="ghost" size="sm" onClick={() => setPickerOpen(false)}>完成</Button>
+          </div>
+        </div>
+      )}
       <div className="workspace-scroll">
         {servers.length === 0 && <p>连接服务器后查看额度。</p>}
-        {servers.length > 0 && inputs.length === 0 && loading.size > 0 && (
+        {endpointServers.length > 0 && inputs.length === 0 && loadingTargets > 0 && (
           <p className="workspace-hint">正在查询各家接口，约需十几秒…</p>
         )}
-        {servers.length > 0 && inputs.length > 0 && channels.length === 0 && failures.length === 0 && unreachable.length === 0 && (
+        {endpointServers.length > 0 && inputs.length > 0 && channels.length === 0 && failures.length === 0 && unreachable.length === 0 && (
           <p className="quota-empty">已连接的服务器没有可查的额度通道</p>
         )}
         {channels.length > 0 && (
@@ -319,7 +416,17 @@ export default function QuotaPanel({
           <section className="quota-exceptions" aria-label="异常">
             <h5>异常</h5>
             {unreachable.length > 0 && (
-              <p className="quota-unreachable">连不上：{unreachable.join("、")}</p>
+              <details className="quota-unreachable" open={showUnreachable}>
+                <summary
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setShowUnreachable((open) => !open);
+                  }}
+                >
+                  {unreachable.length} 台连不上
+                </summary>
+                {showUnreachable && <p>{unreachable.join("、")}</p>}
+              </details>
             )}
             {failureGroups.map(({ server, entry, items, noProxy }) => (
               <div key={server.id} className="quota-exception-group">

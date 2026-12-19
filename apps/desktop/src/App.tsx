@@ -214,9 +214,8 @@ export default function App() {
     .filter(server => !isLocalShell(server))
     .map(server => {
       const host = claudeHosts.get(server.id);
-      return host
-        ? { id: server.id, name: server.name, sessionId: host.sessionId }
-        : { id: server.id, name: server.name };
+      const endpoint = { id: server.id, name: server.name, kind: server.kind, host: server.host, port: server.port, username: server.username };
+      return host ? { ...endpoint, sessionId: host.sessionId } : endpoint;
     });
   const aiSnapshots = useAiStatus([...claudeHosts.values()], tabs.flatMap(tab => tab.panes), backendIds);
   const tmuxProgramSnapshots = useTmuxProgramStatus([...tmuxHosts.values()]);
@@ -1339,6 +1338,8 @@ export default function App() {
                       <QuotaPanel
                         servers={quotaServers}
                         visible={t.id === activeTabId}
+                        quotaServerIds={settings.quotaServerIds}
+                        onQuotaServerIdsChange={(ids) => updateSettings({ ...settings, quotaServerIds: ids })}
                         onClose={() => togglePanel(t.id, null)}
                       />
                     </PanelDock>
