@@ -384,7 +384,7 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
                       </div>
                       {ended
                         ? <div className="office-empty-chair" aria-hidden="true"><svg width={20*scale} height={18*scale} viewBox="0 0 20 18" shapeRendering="crispEdges"><path className="office-chair" d="M3 1h14v8H3zm2 8h10v6H5zm-2 6h14v3H3z"/></svg></div>
-                        : <div className="office-person" style={{left:20*scale*factor,top:14*scale*factor}}><div style={{width:28*scale,height:32*scale}}><div style={{width:28*avatarScale,height:32*avatarScale,transform:`scale(${scale/avatarScale})`,transformOrigin:"top left"}}><TeamMemberAvatar memberId={member.paletteKey} status={member.status} scale={avatarScale} motionEnabled={motion} paused={paused || closed}/></div></div></div>}
+                        : <div className="office-person" style={{left:20*scale*factor,top:14*scale*factor}}><div style={{width:28*scale,height:32*scale}}><div style={{width:28*avatarScale,height:32*avatarScale,transform:`scale(${scale/avatarScale})`,transformOrigin:"top left"}}><TeamMemberAvatar memberId={member.paletteKey} status={member.status} theme={snapshot.avatarTheme ?? "people"} scale={avatarScale} motionEnabled={motion} paused={paused || closed}/></div></div></div>}
                       {badge && <span className={`office-state-badge is-${badge}`} aria-hidden="true">{badge === "warn" ? "?" : "!"}</span>}
                     </div>
                     <div className="office-desk-label">

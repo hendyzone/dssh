@@ -56,10 +56,14 @@ export interface TabInfo {
 
 export type PluginId = "team" | "quota" | "imagePreview";
 
+export type TeamAvatarTheme = "people" | "critters";
+
 export interface AppSettings {
   plugins?: Partial<Record<PluginId, boolean>>;
   /** Keep office status avatars static when disabled (default enabled). */
   teamAvatarAnimation?: boolean;
+  /** Adventure avatar artwork theme (default people). */
+  teamAvatarTheme?: TeamAvatarTheme;
   reuseTmuxTabs?: boolean;
   themeId: string;
   fontSize: number;

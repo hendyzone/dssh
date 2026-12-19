@@ -5,13 +5,13 @@ import { boardSource, buildProjectParentMap, isIdentifier, listProjects, taskInd
 import { useTeamService } from "./teamService";
 import { buildOfficeMailDirectory, type OfficeMailDirectory, buildOfficeSnapshot, officeTeamSources, officeKey, parseForTask, type OfficeTeamSource, type OfficeBoard, type OfficeRoster, type OfficeSnapshot } from "./teamOffice";
 import type { TmuxProgramSnapshot } from "./tmuxProgramStatus";
-import type { ServerEntry } from "../types";
+import type { ServerEntry, TeamAvatarTheme } from "../types";
 
 /** Main-window service roster plus optional, demand-driven taskboard enrichment. */
-export function useTeamOffice({ profiles, servers, sessions, lookupSettings, themeId, animationEnabled, enabled = false, officeExists = false, mailDirectoryRef }: {
+export function useTeamOffice({ profiles, servers, sessions, lookupSettings, themeId, animationEnabled, avatarTheme = "people", enabled = false, officeExists = false, mailDirectoryRef }: {
   profiles: Record<string, CollaborationProfile>; servers: ServerEntry[]; sessions: CollaborationSession[];
   programSnapshots: Record<string, TmuxProgramSnapshot>; lookupSettings: TaskLookupSettings;
-  themeId: string; animationEnabled: boolean; enabled?: boolean; officeExists?: boolean; mailDirectoryRef?: MutableRefObject<OfficeMailDirectory>;
+  themeId: string; animationEnabled: boolean; avatarTheme?: TeamAvatarTheme; enabled?: boolean; officeExists?: boolean; mailDirectoryRef?: MutableRefObject<OfficeMailDirectory>;
 }) {
   const service=useTeamService();
   const active=enabled||officeExists;
@@ -101,11 +101,11 @@ export function useTeamOffice({ profiles, servers, sessions, lookupSettings, the
   },[enabled,boardKey]);
   const serviceAt=Object.values(service.snapshots).reduce((latest,team)=>Math.max(latest,team.receivedAt??0),0)||undefined;
   const officeService={state:service.status.state,at:serviceAt,tokenConfigured:service.status.token_configured};
-  const buildKey=active?JSON.stringify([sources,rosters,currentBoards,themeId,animationEnabled,officeService]):"";
+  const buildKey=active?JSON.stringify([sources,rosters,currentBoards,themeId,animationEnabled,avatarTheme,officeService]):"";
   const result=useMemo(()=>{
     if(!active)return stable.current.snapshot;
     if(mailDirectoryRef)mailDirectoryRef.current=buildOfficeMailDirectory(sources,rosters);
-    return buildOfficeSnapshot(sources,rosters,{servers,sessions,boards:currentBoards,themeId,animationEnabled,service:officeService});
+    return buildOfficeSnapshot(sources,rosters,{servers,sessions,boards:currentBoards,themeId,animationEnabled,avatarTheme,service:officeService});
   },[buildKey,active]);
   const content=active?JSON.stringify(result):stable.current.content;
   if(stable.current.content!==content)stable.current={content,snapshot:result};

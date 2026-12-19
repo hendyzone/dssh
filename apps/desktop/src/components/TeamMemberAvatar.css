@@ -26,3 +26,34 @@
 @media(prefers-reduced-motion:reduce){.team-member-avatar[data-state] .team-avatar-motion{animation-name:none}}
 
 @keyframes team-avatar-sleep{0%,100%{transform:translateY(0);opacity:1}50%{transform:translateY(-2px);opacity:.7}}
+
+/* Critter avatar theme: original pixel critters on the same 28×32 grid. */
+.critter-avatar.critter-sprout{--critter-outline:#2f4a2a;--critter-main:#8fcf6a;--critter-accent:#5aa84f;--critter-light:#c9e8a8;--critter-dark:#4c8a42;--critter-ink:#263322}
+.critter-avatar.critter-spike{--critter-outline:#4a3324;--critter-main:#b07a4a;--critter-accent:#7a4e2c;--critter-light:#d9a36a;--critter-dark:#6a4226;--critter-ink:#2e211a}
+.critter-avatar.critter-cloud{--critter-outline:#4a5a6a;--critter-main:#eef4fb;--critter-accent:#c9dcef;--critter-light:#c0d6ea;--critter-dark:#a8c0d8;--critter-ink:#2e3c4a}
+.critter-avatar.critter-lantern{--critter-outline:#13505a;--critter-main:#4fc3d0;--critter-accent:#2a8f9c;--critter-light:#9be7ef;--critter-dark:#1f7a86;--critter-ink:#103a42;--critter-glow:#ffe066}
+.critter-avatar.critter-rock{--critter-outline:#3f454c;--critter-main:#8a929b;--critter-accent:#6aa84f;--critter-light:#b6bec6;--critter-dark:#68717a;--critter-ink:#262b30}
+.critter-avatar.critter-shroom{--critter-outline:#4a2a2a;--critter-main:#f5e6c8;--critter-accent:#d95757;--critter-light:#fff4e6;--critter-dark:#8a5a3a;--critter-ink:#332020}
+.critter-avatar.critter-chick{--critter-outline:#6b5320;--critter-main:#ffe38a;--critter-accent:#f2c14e;--critter-light:#fff3c4;--critter-dark:#f08a24;--critter-ink:#3a2c12}
+.critter-avatar.critter-jelly{--critter-outline:#4a3a6b;--critter-main:#b9a3e3;--critter-accent:#9478cc;--critter-light:#e6d9fa;--critter-dark:#7d61b3;--critter-ink:#302448;--critter-bubble:#ffffff}
+.critter-avatar.critter-firefly{--critter-outline:#18243d;--critter-main:#2e4c7a;--critter-accent:#7fa6d9;--critter-light:#5c7fae;--critter-dark:#1b2f52;--critter-ink:#eff5ff;--critter-wing:#7fa6d9;--critter-glow:#7dfa8a}
+.critter-avatar.critter-acorn{--critter-outline:#3a2415;--critter-main:#d9a86a;--critter-accent:#7a4a24;--critter-light:#f0c98f;--critter-dark:#5a3418;--critter-ink:#2a1a10}
+.critter-avatar .critter-outline{fill:var(--critter-outline,#273344)}
+.critter-avatar .critter-main{fill:var(--critter-main,#8899aa)}
+.critter-avatar .critter-accent{fill:var(--critter-accent,#5577aa)}
+.critter-avatar .critter-light{fill:var(--critter-light,#dde6ee)}
+.critter-avatar .critter-dark{fill:var(--critter-dark,#445566)}
+.critter-avatar .critter-ink{fill:var(--critter-ink,#273344)}
+.critter-avatar .critter-glow{fill:var(--critter-glow,#ffe066)}
+.critter-avatar .critter-bubble{fill:var(--critter-bubble,#fff)}
+.critter-avatar .critter-wing{fill:var(--critter-wing,#7fa6d9);opacity:.8}
+.critter-avatar .critter-key{fill:var(--ui-muted,#77818c)}
+.critter-avatar .critter-danger{fill:var(--ui-danger,#c54646)}
+.critter-avatar .critter-hands{fill:var(--critter-accent,#5577aa)}
+.critter-avatar.critter-jelly .critter-main{opacity:.88}
+.critter-avatar[data-state="unknown"] svg{filter:grayscale(.7) brightness(.6)}
+.team-member-avatar[data-state="error"] .critter-jitter{animation:critter-shake .9s steps(2,end) infinite}
+.team-member-avatar[data-motion="off"] .critter-jitter{animation:none}
+.team-member-avatar[data-paused="true"] .critter-jitter{animation-play-state:paused}
+@keyframes critter-shake{0%,100%{transform:translateX(0)}50%{transform:translateX(1px)}}
+@media(prefers-reduced-motion:reduce){.team-member-avatar[data-state] .critter-jitter{animation-name:none}}

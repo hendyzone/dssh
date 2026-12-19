@@ -402,6 +402,16 @@ export default function SettingsModal({
                   房间像素动画
                 </label>
                 <p id="team-avatar-animation-help">关闭后房间保留静态状态小人；系统减少动态效果时自动静止。</p>
+                <fieldset className="team-avatar-theme">
+                  <legend>头像主题</legend>
+                  {([["people", "小人"], ["critters", "口袋精灵"]] as const).map(([value, label]) =>
+                    <label key={value} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <input type="radio" name="team-avatar-theme" value={value}
+                        checked={(settings.teamAvatarTheme ?? "people") === value}
+                        onChange={() => onChange({ ...settings, teamAvatarTheme: value })}/>
+                      {label}
+                    </label>)}
+                </fieldset>
               </>}
             </TabsContent>
             <TabsContent

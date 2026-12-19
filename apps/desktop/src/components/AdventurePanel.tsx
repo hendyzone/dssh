@@ -9,7 +9,7 @@ import { serviceMemberAvatar, serviceMemberStatus } from "../lib/teamServicePres
 import { projectDisplayTitle } from "../lib/teamServiceProjects";
 import type { TeamServiceState } from "../lib/teamService";
 import type { CollaborationSession } from "../lib/collaboration";
-import type { ServerEntry } from "../types";
+import type { ServerEntry, TeamAvatarTheme } from "../types";
 import "./Collaboration.css";
 import "./AdventurePanel.css";
 import { activityStatus } from "../lib/memberActivity";
@@ -18,12 +18,13 @@ interface Props {
   service: TeamServiceState;
   servers: ServerEntry[];
   sessions: CollaborationSession[];
+  avatarTheme?: TeamAvatarTheme;
   onOpen: (member: TeamMember, server: ServerEntry) => Promise<void>;
   onClose: () => void;
 }
 const priority: Record<string, number> = { bad: 0, warn: 1, wait: 2, run: 3, idle: 4 };
 
-export default function AdventurePanel({ service, servers, sessions, onOpen, onClose }: Props) {
+export default function AdventurePanel({ service, servers, sessions, avatarTheme = "people", onOpen, onClose }: Props) {
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const projects = service.projects.map(project => {
@@ -80,7 +81,7 @@ export default function AdventurePanel({ service, servers, sessions, onOpen, onC
             {leads.length ? leads.map(({ member, key, display, server, status, avatar }) => <div key={key} className="adventure-lead-row">
               <div className="adventure-lead">
                 <span className="adventure-avatar" style={{"--avatar-tint": teamAvatarShirt(project)} as CSSProperties}>
-                  <TeamMemberAvatar memberId={project} status={avatar} scale={solo ? 2 : 1}/>
+                  <TeamMemberAvatar memberId={project} status={avatar} theme={avatarTheme} scale={solo ? 2 : 1}/>
                   <Crown className="adventure-crown" size={solo ? 14 : 10} aria-hidden="true"/>
                 </span>
                 <span className="adventure-identity">
