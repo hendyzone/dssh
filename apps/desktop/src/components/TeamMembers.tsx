@@ -23,7 +23,7 @@ export interface TeamNavigation {
   server: ServerEntry;
   servers: ServerEntry[];
   sessions?: CollaborationSession[];
-  onOpen: (member: TeamMember, server: ServerEntry) => Promise<void>;
+  onOpen: (member: TeamMember, server: ServerEntry) => Promise<unknown>;
 }
 
 /**

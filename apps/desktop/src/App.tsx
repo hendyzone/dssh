@@ -49,7 +49,7 @@ import { useOfficePublisher, openOfficeWindow, useMainWindowVisibility, useOffic
 import QuotaPanel, { type QuotaServer } from "./components/QuotaPanel";
 import { collaborationKey, useActiveCollaboration, useCollaboration } from "./lib/collaboration";
 import { boardSource, inferProject, useLookupSettings, type TeamLookupScope } from "./lib/taskLookup";
-import { connectedMemberTab, memberKey, type TeamMember } from "./lib/teamMembers";
+import { connectedMemberTab, memberConnection, memberKey, type TeamMember } from "./lib/teamMembers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWindowClose } from "./lib/useWindowClose";
 import { useDrawerLayout } from "./lib/useDrawerLayout";
@@ -332,6 +332,7 @@ export default function App() {
   const claudeSnapshots = useClaudeStatus([...claudeHosts.values()], Object.entries(aiSnapshots).flatMap(([serverId, snapshot]) =>
     snapshot.tasks.filter(task => task.provider === "claude" && task.tmux).map(task => ({ serverId, id: task.tmux!.id, created: task.tmux!.created }))));
   const [taskNavigationError, setTaskNavigationError] = useState<string | null>(null);
+  const [teamActionError, setTeamActionError] = useState<string | null>(null);
   const taskNavigation = useRef(0);
   const navigationContext = useRef({ tabs, activeTabId, tmuxHosts, backendIds });
   navigationContext.current = { tabs, activeTabId, tmuxHosts, backendIds };
@@ -763,6 +764,7 @@ export default function App() {
         prev.map((g) => (g.id === groupId ? { ...g, collapsed: false } : g)),
       );
     setActiveTabId(tab.id);
+    return pane.id;
   };
 
   /** Reopen by the saved server and path; reuse any live SSH connection, otherwise connect first. */
@@ -800,11 +802,11 @@ export default function App() {
       focusPane(existing.tab.id, existing.paneIndex);
       if (existing.tab.groupId) setConnectionGroups(previous => previous.map(group =>
         group.id === existing.tab.groupId ? {...group, collapsed:false} : group));
-      return;
+      return existing.tab.panes[existing.paneIndex].id;
     }
     // TerminalView authenticates using this device's saved connection and checks the
     // tmux incarnation and worktree before attaching, including on reconnect.
-    connect(server, groupId, member.tmux, member.workdir);
+    return connect(server, groupId, member.tmux, member.workdir);
   };
 
   const confirmClose = async (tabIds: string[], message: string) => {
@@ -1439,9 +1441,21 @@ export default function App() {
           sessions={officeSessions}
           avatarTheme={settings.teamAvatarTheme ?? "people"}
           onOpen={(member, server) => openTeamMember(member, server, railTab?.groupId)}
-          onViewTeam={(project, member) => {
-            openView("team");
-            setTeamFocus(previous => ({ paneId: teamTarget.pane?.id, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
+          onViewTeam={async (project, member) => {
+            setTeamActionError(null);
+            let targetPaneId = teamTarget.pane?.id;
+            try {
+              const { server } = memberConnection(member, servers, officeSessions);
+              if (!server) throw new Error("未找到对应连接");
+              targetPaneId = await openTeamMember(member, server, railTab?.groupId);
+            } catch (error) {
+              setTeamActionError(String(error instanceof Error ? error.message : error));
+            } finally {
+              if (targetPaneId) setPinnedViews(previous =>
+                previous.team ? { ...previous, team: targetPaneId! } : previous);
+              openView("team");
+              setTeamFocus(previous => ({ paneId: targetPaneId, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
+            }
           }}
           onClose={onClose}
         />
@@ -1592,6 +1606,7 @@ export default function App() {
       <LinuxTitleBar />
       {workspaceError && <div role="alert">{workspaceError}</div>}
       {taskNavigationError && <div role="alert">{taskNavigationError}</div>}
+      {teamActionError && <div role="alert">{teamActionError}</div>}
       {closeError && (
         <div className="window-close-error" role="alert">
           {closeError}

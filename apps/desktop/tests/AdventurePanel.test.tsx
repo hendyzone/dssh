@@ -195,8 +195,8 @@ it("adds a team button between status and open, labelled with the project displa
   render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onViewTeam={onViewTeam} onClose={()=>{}}/>);
   const beta = screen.getByRole("region", { name: "beta" });
   const status = within(beta).getByText("卡住");
-  const team = within(beta).getByRole("button", { name: "查看 beta 团队" });
-  expect(team.getAttribute("title")).toBe("查看 beta 团队");
+  const team = within(beta).getByRole("button", { name: "打开 beta 的 Lead 会话和团队" });
+  expect(team.getAttribute("title")).toBe("打开 beta 的 Lead 会话和团队");
   expect(team.querySelector(".lucide-users")).toBeTruthy();
   expect(status.nextElementSibling).toBe(team);
   expect(team.nextElementSibling?.getAttribute("aria-label")).toMatch(/^打开 Lead · beta/);
@@ -243,7 +243,7 @@ it("trims aliases to 32 characters, persists across remount and lets multiple Le
   const view = render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
   const region = screen.getByRole("region", { name: "甲".repeat(32) });
   expect(within(region).getByText("alpha", { selector: "small" })).toBeTruthy();
-  expect(within(region).getAllByRole("button", { name: /^查看 .* 团队$/ })).toHaveLength(2);
+  expect(within(region).getAllByRole("button", { name: /^打开 .* 的 Lead 会话和团队$/ })).toHaveLength(2);
   view.unmount();
   render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
   const remounted = screen.getByRole("region", { name: "甲".repeat(32) });
