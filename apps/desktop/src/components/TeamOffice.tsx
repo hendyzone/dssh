@@ -5,6 +5,7 @@ import OfficeMail, {officeStationAnchor} from "./OfficeMail";
 import TeamMemberAvatar from "./TeamMemberAvatar";
 import { DESK_OFFLINE_LABEL, DESK_ONLINE_LABEL } from "../lib/agentSessions";
 import { officeRoleRank, officeStatusCounts, type OfficeMember, type OfficeService, type OfficeSnapshot } from "../lib/teamOffice";
+import { projectDisplayName, useProjectAliases } from "../lib/projectAlias";
 import "./TeamOffice.css";
 
 const FOLLOW_KEY = "dssh.office.follow.v1";
@@ -180,6 +181,7 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
   /** Optional: click/Enter on a station opens that member's terminal in the main window. */
   onOpenMember?: (paletteKey: string) => void;
 }) {
+  const aliases=useProjectAliases();
   const mailContainer=useRef<HTMLDivElement>(null);
   const projectElements = useRef(new Map<string, HTMLElement>());
   const [follow, setFollow] = useState(readFollow);
@@ -331,9 +333,11 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
         const closed = collapsed.has(project.id);
         const members = project.sources.flatMap(source => source.members);
         const counts = officeStatusCounts(members);
-        return <section className="office-project" aria-label={`项目 ${project.name}`} key={project.id} ref={element => {if(element)projectElements.current.set(project.id, element);else projectElements.current.delete(project.id);}} data-paused={String(paused || closed)}>
-          <button className="office-project-sign" aria-label={`${closed?"展开":"折叠"}项目 ${project.name}`} aria-expanded={!closed} onClick={() => toggle(project.id)}>
-            <span aria-hidden="true">{closed?"▸":"▾"}</span> {project.name}
+        const displayName = projectDisplayName(project.name, aliases);
+        const aliased = !!aliases[project.name];
+        return <section className="office-project" aria-label={`项目 ${displayName}`} key={project.id} ref={element => {if(element)projectElements.current.set(project.id, element);else projectElements.current.delete(project.id);}} data-paused={String(paused || closed)}>
+          <button className="office-project-sign" aria-label={`${closed?"展开":"折叠"}项目 ${displayName}`} aria-expanded={!closed} onClick={() => toggle(project.id)}>
+            <span aria-hidden="true">{closed?"▸":"▾"}</span> {displayName}{aliased && <small> {project.name}</small>}
             <span className="office-project-counts" aria-label="团队状态计数">{[["运行中", counts.running], ["等待", counts.waiting], ["卡住", counts.stuck], ["空闲", counts.idle], ["离线", counts.offline]].filter(([, count]) => Number(count) > 0).map(([label, count]) => `${label} ${count}`).join(" · ")}</span>
             <small>{members.length} 人</small>
           </button>

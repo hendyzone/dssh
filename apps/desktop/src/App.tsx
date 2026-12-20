@@ -44,7 +44,7 @@ import { useOfficePublisher, openOfficeWindow, useMainWindowVisibility, useOffic
 import QuotaPanel, { type QuotaServer } from "./components/QuotaPanel";
 import { collaborationKey, useActiveCollaboration, useCollaboration } from "./lib/collaboration";
 import { boardSource, inferProject, useLookupSettings, type TeamLookupScope } from "./lib/taskLookup";
-import { connectedMemberTab, type TeamMember } from "./lib/teamMembers";
+import { connectedMemberTab, memberKey, type TeamMember } from "./lib/teamMembers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWindowClose } from "./lib/useWindowClose";
 import { loadWorkspace, saveWorkspace } from "./lib/workspaceRestore";
@@ -584,7 +584,7 @@ export default function App() {
         : { tabId, project, code, seq: (prev?.seq ?? 0) + 1 },
     );
   }, []);
-  const [teamFocus, setTeamFocus] = useState<{paneId: string; project: string; key: string; seq: number}>();
+  const [teamFocus, setTeamFocus] = useState<{paneId?: string; project: string; key: string; seq: number}>();
   useEffect(() => {
     if (!teamPluginEnabled) {
       setInlineRoomOpen(false);
@@ -1288,6 +1288,10 @@ export default function App() {
           sessions={officeSessions}
           avatarTheme={settings.teamAvatarTheme ?? "people"}
           onOpen={(member, server) => openTeamMember(member, server, activeTab?.groupId)}
+          onViewTeam={(project, member) => {
+            openView("team");
+            setTeamFocus(previous => ({ paneId: activePane?.id, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
+          }}
           onClose={onClose}
         />
       );
@@ -1305,7 +1309,7 @@ export default function App() {
           sessionId={activePaneBackend ?? ""}
           pane={activePane}
           profile={activeCollaboration}
-          focusMember={activePane && teamFocus?.paneId === activePane.id ? teamFocus : undefined}
+          focusMember={teamFocus && ((activePane && teamFocus.paneId === activePane.id) || (!activePane && !teamFocus.paneId)) ? teamFocus : undefined}
           onFocused={() => setTeamFocus(undefined)}
           taskLookup={activePane ? paneTaskContext(activePane) : { source: statusBoard }}
           onOpenTaskDetail={activeTab ? (project, code) => toggleTaskDetail(activeTab.id, project, code) : undefined}

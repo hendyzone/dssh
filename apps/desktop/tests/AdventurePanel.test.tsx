@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import { PROJECT_ALIAS_KEY } from "../src/lib/projectAlias";
 import AdventurePanel from "../src/components/AdventurePanel";
 import ToolRail from "../src/components/ToolRail";
 import { teamAvatarShirt } from "../src/components/TeamMemberAvatar";
@@ -183,4 +184,71 @@ it("gives the current projects pairwise different avatar colours, stable per slu
   const shirts = [...container.querySelectorAll<HTMLElement>(".team-member-avatar")].map(avatar => avatar.style.getPropertyValue("--avatar-shirt"));
   expect(shirts).toHaveLength(5);
   expect(new Set(shirts).size).toBe(5);
+});
+
+beforeEach(()=>localStorage.clear());
+it("adds a team button between status and open, labelled with the project display name", () => {
+  const onViewTeam = vi.fn();
+  const service = fixture();
+  render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onViewTeam={onViewTeam} onClose={()=>{}}/>);
+  const beta = screen.getByRole("region", { name: "beta" });
+  const status = within(beta).getByText("卡住");
+  const team = within(beta).getByRole("button", { name: "查看 beta 团队" });
+  expect(team.getAttribute("title")).toBe("查看 beta 团队");
+  expect(team.querySelector(".lucide-users")).toBeTruthy();
+  expect(status.nextElementSibling).toBe(team);
+  expect(team.nextElementSibling?.getAttribute("aria-label")).toMatch(/^打开 Lead · beta/);
+  fireEvent.click(team);
+  expect(onViewTeam).toHaveBeenCalledWith("beta", service.snapshots.beta.members[1]);
+});
+it("renames a project in place on double click with Enter save, Esc cancel and clear restore", () => {
+  const service = fixture();
+  const view = render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
+  let heading = within(screen.getByRole("region", { name: "alpha" })).getByRole("heading", { level: 3 });
+  expect(heading.getAttribute("title")).toBe("双击改名");
+  fireEvent.doubleClick(heading);
+  let input = screen.getByRole("textbox", { name: "重命名 alpha" });
+  fireEvent.change(input, { target: { value: "  阿尔法  " } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const renamed = screen.getByRole("region", { name: "阿尔法" });
+  expect(within(renamed).getByRole("heading", { level: 3 }).textContent).toBe("阿尔法alpha");
+  expect(within(renamed).getByText("alpha", { selector: "small" })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(PROJECT_ALIAS_KEY)!)).toEqual({ alpha: "阿尔法" });
+  // Esc cancels the edit and keeps the saved alias.
+  heading = within(renamed).getByRole("heading", { level: 3 });
+  fireEvent.doubleClick(heading);
+  input = screen.getByRole("textbox", { name: "重命名 阿尔法" });
+  fireEvent.change(input, { target: { value: "别的名字" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("region", { name: "阿尔法" })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(PROJECT_ALIAS_KEY)!)).toEqual({ alpha: "阿尔法" });
+  // Clearing and saving restores the original name.
+  fireEvent.doubleClick(within(screen.getByRole("region", { name: "阿尔法" })).getByRole("heading", { level: 3 }));
+  input = screen.getByRole("textbox", { name: "重命名 阿尔法" });
+  fireEvent.change(input, { target: { value: "   " } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByRole("region", { name: "alpha" })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(PROJECT_ALIAS_KEY)!)).toEqual({});
+  view.unmount();
+});
+it("trims aliases to 32 characters, persists across remount and lets multiple Leads share one renamed project", () => {
+  const longAlias = "甲".repeat(40);
+  localStorage.setItem(PROJECT_ALIAS_KEY, JSON.stringify({ alpha: longAlias }));
+  const service = fixture();
+  const second = {...member("alpha", "Lead · claude"), email: "alpha-two@example.invalid", tmux: { id: "$9", created: 9, name: "alpha-two-lead" }};
+  service.snapshots.alpha.members.push(second);
+  const view = render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
+  const region = screen.getByRole("region", { name: "甲".repeat(32) });
+  expect(within(region).getByText("alpha", { selector: "small" })).toBeTruthy();
+  expect(within(region).getAllByRole("button", { name: /^查看 .* 团队$/ })).toHaveLength(2);
+  view.unmount();
+  render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
+  const remounted = screen.getByRole("region", { name: "甲".repeat(32) });
+  const heading = within(remounted).getByRole("heading", { level: 3 });
+  fireEvent.doubleClick(heading);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "x".repeat(40) } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(JSON.parse(localStorage.getItem(PROJECT_ALIAS_KEY)!).alpha).toBe("x".repeat(32));
 });

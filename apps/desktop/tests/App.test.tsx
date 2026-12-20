@@ -645,6 +645,28 @@ it.each([false,true])("Adventure opens a Lead through member navigation (already
   if(existing)expect(invoke).toHaveBeenCalledWith("collaboration_worktree",{sessionId:"ssh-lead-pane",target:{id:"$41",created:41}});
 });
 
+it.each([false,true])("Adventure team button opens the team view on its side and targets that project (tabs: %s)", async withTabs => {
+  terminalMock.connected=true;
+  const servers=await loadServers(), server=servers[0];
+  const tmuxFor=(id:string,created:number)=>({id,created,name:`${id}-lead`});
+  const lead=(project:string,tmux:{id:string;created:number;name:string})=>({project,email:`${project}-lead@example.invalid`,role:"Lead",host:server.host,port:server.port,username:server.username,workdir:`/work/${project}`,tmux});
+  const alphaLead=lead("alpha",tmuxFor("$51",51)), betaLead=lead("beta",tmuxFor("$52",52));
+  teamServiceMock.url="https://team.example.invalid/api/v1";teamServiceMock.projects=["alpha","beta"];
+  teamServiceMock.snapshots=Object.fromEntries([["alpha",alphaLead],["beta",betaLead]].map(([project,member])=>[project,{project,seq:1,lseq:1,members:[member],ai:{},live:{},machines:{},offline:false,status:"online",identity:project}])) as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command=>command==="agent_sessions"?{sessions:[]}:[]);
+  if(withTabs) saveWorkspace({tabs:[{id:"start",activePane:0,panes:[{id:"start-pane",server,tmux:alphaLead.tmux}]}],activeTabId:"start",groups:[],cwds:{}});
+  const view=render(<App/>);await act(async()=>{});
+  expect(screen.queryByRole("button",{name:"关闭团队"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"冒险团"}));
+  fireEvent.click(screen.getByRole("button",{name:"查看 beta 团队"}));
+  await waitFor(()=>expect(screen.getByText("团队 · beta")).toBeTruthy());
+  const teamPanel=view.container.querySelector(".panel-dock-right .collaboration-panel");
+  expect(teamPanel).toBeTruthy();
+  expect((within(teamPanel as HTMLElement).getByLabelText("团队项目") as HTMLSelectElement).value).toBe("beta");
+  await waitFor(()=>expect(document.activeElement?.getAttribute("data-member-key")).toBe("beta-lead@example.invalid"));
+  view.unmount();
+});
+
 it("keeps the server list as a rail panel and moves it to the other rail by drag", async () => {
   localStorage.clear();
   const view = render(<App />);

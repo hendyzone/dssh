@@ -1,12 +1,12 @@
-import { useState, type CSSProperties } from "react";
-import { X, ArrowUpRight, Crown, Server } from "lucide-react";
+import { useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { X, ArrowUpRight, Crown, Server, Users } from "lucide-react";
 import { Button } from "./ui/button";
 import TeamMemberAvatar, { teamAvatarShirt } from "./TeamMemberAvatar";
 import { isLeadMember } from "../lib/agentSessions";
 import { memberConnection, memberKey, type TeamMember } from "../lib/teamMembers";
 import { memberDisplay, type MachinesMap } from "../lib/memberDisplay";
 import { serviceMemberAvatar, serviceMemberStatus } from "../lib/teamServicePresentation";
-import { projectDisplayTitle } from "../lib/teamServiceProjects";
+import { projectDisplayName, saveProjectAlias, useProjectAliases } from "../lib/projectAlias";
 import type { TeamServiceState } from "../lib/teamService";
 import type { CollaborationSession } from "../lib/collaboration";
 import type { ServerEntry, TeamAvatarTheme } from "../types";
@@ -20,13 +20,26 @@ interface Props {
   sessions: CollaborationSession[];
   avatarTheme?: TeamAvatarTheme;
   onOpen: (member: TeamMember, server: ServerEntry) => Promise<void>;
+  onViewTeam?: (project: string, member: TeamMember) => void;
   onClose: () => void;
 }
 const priority: Record<string, number> = { bad: 0, warn: 1, wait: 2, run: 3, idle: 4 };
 
-export default function AdventurePanel({ service, servers, sessions, avatarTheme = "people", onOpen, onClose }: Props) {
+export default function AdventurePanel({ service, servers, sessions, avatarTheme = "people", onOpen, onViewTeam, onClose }: Props) {
+  const aliases = useProjectAliases();
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<{ project: string; draft: string }>();
+  const cancelled = useRef(false);
+  const startRename = (project: string) => {
+    cancelled.current = false;
+    setEditing({ project, draft: aliases[project] ?? "" });
+  };
+  const commitRename = () => {
+    if (!editing) return;
+    saveProjectAlias(editing.project, editing.draft);
+    setEditing(undefined);
+  };
   const projects = service.projects.map(project => {
     const snapshot = service.snapshots[project];
     const unavailable = snapshot?.offline || (snapshot?.status ?? service.status.state) !== "online";
@@ -51,7 +64,7 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
     const empty = missing ? "项目不可用或无权访问" : !snapshot
       ? service.status.state === "connecting" ? "正在读取名单…" : "名单不可用"
       : unavailable ? "名单不可用 · 团队服务离线" : "未登记 Lead";
-    return { project, projectTitle: projectDisplayTitle(project, service), leads, empty, rank: Math.min(6, ...leads.map(lead => priority[lead.status.tone] ?? 5)) };
+    return { project, projectTitle: projectDisplayName(project, aliases, service), aliased: !!aliases[project], leads, empty, rank: Math.min(6, ...leads.map(lead => priority[lead.status.tone] ?? 5)) };
   }).sort((a, b) => a.rank - b.rank || a.project.localeCompare(b.project));
 
   const open = async (key: string, member: TeamMember, server: ServerEntry) => {
@@ -71,12 +84,25 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
     <div className="adventure-projects">
       {!service.url ? <p className="adventure-empty">未配置团队服务</p>
         : !projects.length ? <p className="adventure-empty">未订阅项目</p>
-        : projects.map(({ project, projectTitle, leads, empty }) => {
+        : projects.map(({ project, projectTitle, aliased, leads, empty }) => {
           const solo = leads.length === 1;
+          const isEditing = editing?.project === project;
+          const name = isEditing ? <input className="adventure-project-input" aria-label={`重命名 ${projectTitle}`} maxLength={32}
+            autoFocus value={editing.draft} onClick={event => event.stopPropagation()}
+            onChange={event => setEditing({ project, draft: event.target.value })}
+            onBlur={() => { if (cancelled.current) { cancelled.current = false; return; } commitRename(); }}
+            onKeyDown={event => {
+              if (event.key === "Enter") { event.preventDefault(); commitRename(); }
+              else if (event.key === "Escape") { event.preventDefault(); cancelled.current = true; setEditing(undefined); }
+            }}/> : <>{projectTitle}{aliased && <small className="adventure-project-original">{project}</small>}</>;
+          const renameProps = {
+            title: "双击改名",
+            onDoubleClick: (event: MouseEvent) => { event.preventDefault(); startRename(project); },
+          };
           return <section key={project} aria-label={projectTitle} className={`adventure-card${solo ? " is-solo" : ""}`}>
             {solo ? null : <div className="adventure-card-head">
               {leads.length ? null : <span className="adventure-avatar is-vacant" aria-hidden="true"><VacantSeat/></span>}
-              <h3>{projectTitle}</h3>
+              <h3 className="adventure-project-name" {...renameProps}>{name}</h3>
             </div>}
             {leads.length ? leads.map(({ member, key, display, server, status, avatar }) => <div key={key} className="adventure-lead-row">
               <div className="adventure-lead">
@@ -85,13 +111,17 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
                   <Crown className="adventure-crown" size={solo ? 14 : 10} aria-hidden="true"/>
                 </span>
                 <span className="adventure-identity">
-                  {solo ? <h3>{projectTitle}</h3> : <strong>{display.title}</strong>}
+                  {solo ? <h3 className="adventure-project-name" {...renameProps}>{name}</h3> : <strong>{display.title}</strong>}
                   <small className="adventure-meta">
                     <span className="adventure-meta-agent">{[solo ? display.title : "", display.subtitle].filter(Boolean).join(" · ")}</span>
                     <span className="adventure-meta-machine"><Server size={10} aria-hidden="true"/>{display.machine ?? "机器未知"}</span>
                   </small>
                 </span>
                 <span className={`adventure-status is-${status.tone}`}>{pending[key] ? "正在打开…" : status.label}</span>
+                <button className="adventure-team" aria-label={`查看 ${projectTitle} 团队`} title={`查看 ${projectTitle} 团队`}
+                  onClick={() => onViewTeam?.(project, member)}>
+                  <Users size={14} aria-hidden="true"/>
+                </button>
                 <button className="adventure-open" disabled={!server || pending[key]} aria-label={`打开 Lead · ${project} · ${display.title}`}
                   title={[display.title, display.subtitle, member.email].filter(Boolean).join("\n")} onClick={() => server && void open(key, member, server)}>
                   <ArrowUpRight size={14} aria-hidden="true"/>
