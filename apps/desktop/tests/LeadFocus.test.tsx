@@ -7,6 +7,7 @@ import {
   expandTeamProjects,
   fetchLeadFocus,
   leadActors,
+  LEAD_FOCUS_COLLAPSED_KEY,
   LEAD_FOCUS_WINDOW_MS,
   type BoardActivity,
   type LeadFocusTask,
@@ -51,6 +52,7 @@ const deskMember = makeMember({
 const members: LeadMemberLike[] = [leadPrimary, leadSecondary, workerMember, deskMember];
 
 beforeEach(() => {
+  localStorage.clear();
   clearBoardCache();
   vi.mocked(invoke).mockReset();
 });
@@ -162,6 +164,60 @@ describe("leadFocus pure rules", () => {
     expect(review.total).toBe(7);
     expect(review.overflow).toBe(2);
     expect(review.items.map(i => i.code)).toEqual(["R7", "R6", "R5", "R4", "R3"]);
+  });
+
+  it("deduplicates tasks across groups with priority waitingYou > review > recent before applying limits", () => {
+    const tasks: LeadFocusTask[] = [
+      {
+        project: "team-root",
+        code: "T-ALL",
+        title: "同时满足三组条件",
+        status_key: "review",
+        updated_at: isoOffset(5_000),
+        needs_human: { kind: "decision", question: "拍板", asked_by: "team-lead-a", asked_at: isoOffset(5_000), answered_at: "" },
+      },
+      {
+        project: "team-root",
+        code: "T-REV-REC",
+        title: "同时满足等Lead与最近在推",
+        status_key: "review",
+        updated_at: isoOffset(10_000),
+      },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        project: "team-root",
+        code: `T-ONLY-${i + 1}`,
+        title: `仅最近在推 ${i + 1}`,
+        status_key: "doing",
+        updated_at: isoOffset((i + 2) * 10_000),
+      })),
+    ];
+    const activitiesByProject: Record<string, BoardActivity[]> = {
+      "team-root": tasks.map((t, i) => ({
+        created_at: isoOffset((i + 1) * 1000),
+        actor: "team-lead-a",
+        action: "task.updated",
+        entity_type: "task",
+        entity_key: t.code,
+        summary: "",
+      })),
+    };
+
+    const snap = computeLeadFocus({
+      tasks,
+      activitiesByProject,
+      leadActorSet: leadActors(members),
+      nowMs,
+    });
+
+    const waitingYou = snap.groups.find(g => g.key === "waitingYou")!;
+    const review = snap.groups.find(g => g.key === "review")!;
+    const recent = snap.groups.find(g => g.key === "recent")!;
+
+    expect(waitingYou.items.map(i => i.code)).toEqual(["T-ALL"]);
+    expect(review.items.map(i => i.code)).toEqual(["T-REV-REC"]);
+    expect(recent.items.map(i => i.code)).toEqual(["T-ONLY-1", "T-ONLY-2", "T-ONLY-3", "T-ONLY-4", "T-ONLY-5"]);
+    expect(recent.total).toBe(5);
+    expect(recent.overflow).toBe(0);
   });
 });
 
@@ -313,5 +369,74 @@ describe("LeadFocus component & transport", () => {
 
     const snap = await fetchLeadFocus(source, "team-root", members);
     expect(snap.groups.find(g => g.key === "recent")?.items.map(i => `${i.project}/${i.code}`)).toEqual(["sub-x/X1"]);
+  });
+
+  it("expands by default, toggles collapse with aria-expanded and total count, and persists across remount", async () => {
+    const nowIso = new Date().toISOString();
+    const recentTasks = Array.from({ length: 6 }, (_, i) => ({
+      code: `T${i + 1}`,
+      title: `任务 ${i + 1}`,
+      status_key: "doing",
+      updated_at: nowIso,
+    }));
+    mockBoard({
+      "/api/v1/projects": { status: 200, body: { projects: [{ slug: "team-root", name: "Team Root" }] } },
+      "/api/v1/projects/team-root/tasks": {
+        status: 200,
+        body: {
+          tasks: [
+            ...recentTasks,
+            { code: "R1", title: "待验收卡", status_key: "review", updated_at: nowIso },
+            {
+              code: "A1",
+              title: "等你卡",
+              status_key: "doing",
+              updated_at: nowIso,
+              needs_human: { kind: "decision", question: "选哪个", asked_by: "team-lead-a", asked_at: nowIso, answered_at: "" },
+            },
+          ],
+        },
+      },
+      "/api/v1/projects/team-root/activities?limit=100": {
+        status: 200,
+        body: {
+          activities: recentTasks.map((t, i) => ({
+            created_at: new Date(Date.now() - (6 - i) * 1000).toISOString(),
+            actor: "team-lead-a",
+            action: "task.updated",
+            entity_type: "task",
+            entity_key: t.code,
+            summary: "",
+          })),
+        },
+      },
+    });
+
+    const first = render(<LeadFocus source={source} project="team-root" members={members} onOpenTaskDetail={vi.fn()} />);
+    const toggle = await screen.findByRole("button", { name: /Lead 关注/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("最近在推")).toBeTruthy();
+    expect(screen.queryByText("8 项")).toBeNull();
+
+    // Collapse
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("最近在推")).toBeNull();
+    expect(screen.getByText("8 项")).toBeTruthy();
+    expect(localStorage.getItem(LEAD_FOCUS_COLLAPSED_KEY)).toBe("true");
+
+    // Remount preserves collapsed state
+    first.unmount();
+    render(<LeadFocus source={source} project="team-root" members={members} onOpenTaskDetail={vi.fn()} />);
+    const remountedToggle = await screen.findByRole("button", { name: /Lead 关注/ });
+    expect(remountedToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("最近在推")).toBeNull();
+    expect(screen.getByText("8 项")).toBeTruthy();
+
+    // Expand again
+    fireEvent.click(remountedToggle);
+    expect(remountedToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("最近在推")).toBeTruthy();
+    expect(localStorage.getItem(LEAD_FOCUS_COLLAPSED_KEY)).toBe("false");
   });
 });

@@ -2,6 +2,7 @@ import { defaultSettings } from "../store";
 import { defaultLayout } from "./sidePanelLayout";
 import { defaultSideViews, SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "./sideViews";
 import { PROJECT_ALIAS_EVENT, PROJECT_ALIAS_KEY } from "./projectAlias";
+import { LEAD_FOCUS_COLLAPSED_EVENT, LEAD_FOCUS_COLLAPSED_KEY } from "./leadFocus";
 import { loadLookupSettings, TASK_LOOKUP_KEY, TASK_LOOKUP_EVENT, defaultLookupSettings, clearBoardCache } from "./taskLookup";
 
 export const SFTP_SYNC_CWD_KEY = "dssh.sftp.sync-cwd.v1";
@@ -15,6 +16,7 @@ const DEFAULTS: Record<string, string> = {
   "dssh.sftp.hidden": "true",
   "dssh.sftp.application": "",
   [SFTP_SYNC_CWD_KEY]: "false",
+  [LEAD_FOCUS_COLLAPSED_KEY]: "false",
   "dssh.sidebar.width": "264",
   "dssh.sidebar.collapsed-groups": "[]",
   "dssh.sidebar.tree-layout": '{"folders":[],"order":{}}',
@@ -62,6 +64,7 @@ export function restoreSyncUi(values: Record<string, string>): void {
   window.dispatchEvent(new Event("dssh-collaboration-changed"));
   window.dispatchEvent(new Event(SIDE_VIEWS_EVENT));
   window.dispatchEvent(new Event(SFTP_SYNC_CWD_EVENT));
+  window.dispatchEvent(new Event(LEAD_FOCUS_COLLAPSED_EVENT));
   if (Object.prototype.hasOwnProperty.call(values, PROJECT_ALIAS_KEY))
     window.dispatchEvent(new Event(PROJECT_ALIAS_EVENT));
   if (Object.prototype.hasOwnProperty.call(values, TASK_LOOKUP_KEY)) {

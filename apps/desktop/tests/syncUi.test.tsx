@@ -4,6 +4,7 @@ import { collectSyncUi, restoreSyncUi, SFTP_SYNC_CWD_EVENT, SFTP_SYNC_CWD_KEY } 
 const LEGACY_PANEL_SIDE = ["dssh", "panel-side"].join(".");
 import { SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "../src/lib/sideViews";
 import { PROJECT_ALIAS_EVENT, PROJECT_ALIAS_KEY } from "../src/lib/projectAlias";
+import { LEAD_FOCUS_COLLAPSED_EVENT, LEAD_FOCUS_COLLAPSED_KEY } from "../src/lib/leadFocus";
 import { defaultLookupSettings, loadLookupSettings, TASK_LOOKUP_KEY, TASK_LOOKUP_EVENT } from "../src/lib/taskLookup";
 
 it("round-trips every task lookup preference and notifies mounted consumers", () => {
@@ -138,4 +139,19 @@ it("includes project aliases in the UI sync table and notifies mounted consumers
   expect(localStorage.getItem(PROJECT_ALIAS_KEY)).toBe(JSON.stringify({ beta: "贝塔" }));
   expect(listener).toHaveBeenCalledOnce();
   window.removeEventListener(PROJECT_ALIAS_EVENT, listener);
+});
+
+it("includes Lead Focus collapsed preference in sync backup (default false) and notifies on restore", () => {
+  localStorage.removeItem(LEAD_FOCUS_COLLAPSED_KEY);
+  expect(collectSyncUi()[LEAD_FOCUS_COLLAPSED_KEY]).toBe("false");
+  localStorage.setItem(LEAD_FOCUS_COLLAPSED_KEY, "true");
+  const backup = collectSyncUi();
+  expect(backup[LEAD_FOCUS_COLLAPSED_KEY]).toBe("true");
+  localStorage.removeItem(LEAD_FOCUS_COLLAPSED_KEY);
+  const listener = vi.fn();
+  window.addEventListener(LEAD_FOCUS_COLLAPSED_EVENT, listener);
+  restoreSyncUi(backup);
+  expect(localStorage.getItem(LEAD_FOCUS_COLLAPSED_KEY)).toBe("true");
+  expect(listener).toHaveBeenCalledOnce();
+  window.removeEventListener(LEAD_FOCUS_COLLAPSED_EVENT, listener);
 });
