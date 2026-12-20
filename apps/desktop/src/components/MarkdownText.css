@@ -1,0 +1,19 @@
+/* 紧凑 Markdown：只在行内文本容器上保留单换行（react-markdown 生成 "\n" 软换行文本节点），
+   容器本身用默认 white-space，块元素之间的 "\n" 才会被正常折叠，不会多出空行。 */
+.md-text{line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.md-text p,.md-text li,.md-text td,.md-text th{white-space:pre-wrap}
+.md-text>:first-child{margin-top:0}
+.md-text>:last-child{margin-bottom:0}
+.md-text p{margin:0 0 .35em}
+.md-text ul,.md-text ol{margin:.25em 0;padding-left:1.2em}
+.md-text li{margin:.1em 0}
+.md-text li>p{margin:0}
+.md-text code{font-family:var(--font-mono,ui-monospace,monospace);font-size:.92em;padding:.05em .3em;border-radius:3px;background:color-mix(in srgb,var(--ui-fg) 12%,transparent);color:var(--ui-fg)}
+.md-text pre{overflow-x:auto;margin:.35em 0;padding:6px 8px;border-radius:5px;background:color-mix(in srgb,var(--ui-fg) 8%,transparent)}
+.md-text pre code{padding:0;background:none}
+.md-text table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;margin:.35em 0}
+.md-text th,.md-text td{border:1px solid var(--ui-border);padding:2px 6px;text-align:left}
+.md-text a{color:var(--ui-accent)}
+.md-text blockquote{margin:.35em 0;padding-left:.8em;border-left:2px solid var(--ui-border);color:var(--ui-muted)}
+.md-text h1,.md-text h2,.md-text h3,.md-text h4,.md-text h5,.md-text h6{margin:.4em 0 .2em;font-size:1em;font-weight:600}
+.md-text hr{border:0;border-top:1px solid var(--ui-border);margin:.4em 0}

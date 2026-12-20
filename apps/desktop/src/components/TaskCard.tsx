@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { boardLink, formatAge, openBoard, shortName, type BoardSource, type TaskCardData } from "../lib/taskLookup";
 import TaskLightMembers from "./TaskLightMembers";
+import MarkdownText from "./MarkdownText";
 import { Button } from "./ui/button";
 import "./TaskLookup.css";
 
@@ -32,7 +33,7 @@ export default function TaskCard({ card, source, onOpenCode, onClose, now = Date
     {(task.blocked_reason || blocked) && <p className={`tb-card-blocked${blocked ? " is-active" : ""}`} role={blocked ? "alert" : undefined}>
       <strong>阻塞原因</strong>{task.blocked_reason || "未填阻塞原因"}
     </p>}
-    {task.summary && <p className="tb-card-summary"><strong>摘要</strong>{task.summary}</p>}
+    {task.summary && <div className="tb-card-summary"><strong>摘要</strong><MarkdownText text={task.summary}/></div>}
     {task.acceptance && <Acceptance key={task.acceptance} text={task.acceptance}/>}
     {card.dependencies.length > 0 && <div className="tb-card-deps">
       <strong>前置依赖</strong>
@@ -56,7 +57,7 @@ export default function TaskCard({ card, source, onOpenCode, onClose, now = Date
 function Acceptance({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
   const [overflow, setOverflow] = useState(text.split("\n").length > 4);
-  const content = useRef<HTMLSpanElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = content.current;
     if (!element) return;
@@ -70,7 +71,7 @@ function Acceptance({ text }: { text: string }) {
   }, [expanded]);
   return <div className="tb-card-acceptance">
     <strong>验收结论</strong>
-    <span ref={content} className={`tb-card-acceptance-text${expanded ? " is-expanded" : " is-collapsed"}`}>{text}</span>
+    <div ref={content} className={`tb-card-acceptance-text${expanded ? " is-expanded" : " is-collapsed"}`}><MarkdownText text={text}/></div>
     {(overflow || expanded) && <button type="button" className="tb-card-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "收起" : "展开全部"}</button>}
   </div>;
 }
