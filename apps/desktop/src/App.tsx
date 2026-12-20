@@ -1441,17 +1441,13 @@ export default function App() {
           avatarTheme={settings.teamAvatarTheme ?? "people"}
           onOpen={(member, server) => openTeamMember(member, server, railTab?.groupId)}
           onViewTeam={async (project, member) => {
-            let targetPaneId = teamTarget.pane?.id;
-            try {
-              const { server } = memberConnection(member, servers, officeSessions);
-              if (!server) throw new Error("未找到对应连接");
-              targetPaneId = await openTeamMember(member, server, railTab?.groupId);
-            } finally {
-              if (targetPaneId) setPinnedViews(previous =>
-                previous.team ? { ...previous, team: targetPaneId! } : previous);
-              openView("team");
-              setTeamFocus(previous => ({ paneId: targetPaneId, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
-            }
+            const { server } = memberConnection(member, servers, officeSessions);
+            if (!server) throw new Error("未找到对应连接");
+            const targetPaneId = await openTeamMember(member, server, railTab?.groupId);
+            setPinnedViews(previous =>
+              previous.team ? { ...previous, team: targetPaneId } : previous);
+            openView("team");
+            setTeamFocus(previous => ({ paneId: targetPaneId, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
           }}
           onClose={onClose}
         />
