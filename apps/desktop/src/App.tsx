@@ -332,7 +332,6 @@ export default function App() {
   const claudeSnapshots = useClaudeStatus([...claudeHosts.values()], Object.entries(aiSnapshots).flatMap(([serverId, snapshot]) =>
     snapshot.tasks.filter(task => task.provider === "claude" && task.tmux).map(task => ({ serverId, id: task.tmux!.id, created: task.tmux!.created }))));
   const [taskNavigationError, setTaskNavigationError] = useState<string | null>(null);
-  const [teamActionError, setTeamActionError] = useState<string | null>(null);
   const taskNavigation = useRef(0);
   const navigationContext = useRef({ tabs, activeTabId, tmuxHosts, backendIds });
   navigationContext.current = { tabs, activeTabId, tmuxHosts, backendIds };
@@ -1442,14 +1441,11 @@ export default function App() {
           avatarTheme={settings.teamAvatarTheme ?? "people"}
           onOpen={(member, server) => openTeamMember(member, server, railTab?.groupId)}
           onViewTeam={async (project, member) => {
-            setTeamActionError(null);
             let targetPaneId = teamTarget.pane?.id;
             try {
               const { server } = memberConnection(member, servers, officeSessions);
               if (!server) throw new Error("未找到对应连接");
               targetPaneId = await openTeamMember(member, server, railTab?.groupId);
-            } catch (error) {
-              setTeamActionError(String(error instanceof Error ? error.message : error));
             } finally {
               if (targetPaneId) setPinnedViews(previous =>
                 previous.team ? { ...previous, team: targetPaneId! } : previous);
@@ -1606,7 +1602,6 @@ export default function App() {
       <LinuxTitleBar />
       {workspaceError && <div role="alert">{workspaceError}</div>}
       {taskNavigationError && <div role="alert">{taskNavigationError}</div>}
-      {teamActionError && <div role="alert">{teamActionError}</div>}
       {closeError && (
         <div className="window-close-error" role="alert">
           {closeError}

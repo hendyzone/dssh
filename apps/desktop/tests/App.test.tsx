@@ -2,7 +2,7 @@ import {defaultLookupSettings,saveLookupSettings,teamLookupScope} from "../src/l
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
-import { deleteServer, loadServers, saveSettings } from "../src/store";
+import { deleteServer, loadServers, loadSettings, saveSettings } from "../src/store";
 import { loadWorkspace, saveWorkspace } from "../src/lib/workspaceRestore";
 import { StrictMode, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -42,11 +42,11 @@ vi.mock("../src/store", () => ({
       authMethod: "password",
     },
   ],
-  loadSettings: () => ({
+  loadSettings: vi.fn(() => ({
     themeId: "tokyo-night",
     fontSize: 14,
     fontFamily: "monospace",
-  }),
+  })),
   saveSettings: vi.fn(),
   upsertServer: vi.fn(),
   deleteServer: vi.fn(),
@@ -895,8 +895,14 @@ it("Adventure team button opens a new Lead tab when absent and locates the team 
   view.unmount();
 });
 
-it("Adventure team button reports open errors like the arrow while still opening and locating the team view", async () => {
+it("Adventure team button reports open errors on the Lead card like the arrow while still opening and locating the team view", async () => {
   localStorage.clear();
+  vi.mocked(loadSettings).mockReturnValueOnce({
+    themeId: "tokyo-night",
+    fontSize: 14,
+    fontFamily: "monospace",
+    panelLayout: { adventure: { side: "left", hidden: false, order: 230 } },
+  } as never);
   terminalMock.connected = true;
   const servers = await loadServers(), server = servers[0];
   const alphaLead = {
@@ -927,7 +933,10 @@ it("Adventure team button reports open errors like the arrow while still opening
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
   fireEvent.click(screen.getByRole("button", { name: "打开 alpha 的 Lead 会话和团队" }));
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("成员工作区已变化，请更新成员位置。"));
+  const alphaCard = screen.getByRole("region", { name: "alpha" });
+  await waitFor(() => expect(within(alphaCard).getByRole("alert").textContent).toContain("成员工作区已变化，请更新成员位置。"));
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(document.querySelector(".app > [role=alert]")).toBeNull();
   expect(screen.getByText("团队 · alpha")).toBeTruthy();
   expect((screen.getByLabelText("团队项目") as HTMLSelectElement).value).toBe("alpha");
   await waitFor(() => expect(document.activeElement?.getAttribute("data-member-key")).toBe("alpha-lead@example.invalid"));
