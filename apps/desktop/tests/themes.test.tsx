@@ -6,10 +6,15 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 it("preserves legacy themes and applies separate UI and terminal palettes", () => {
   expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length);
-  expect(THEMES).toHaveLength(26);
-  expect(getTheme("nord").id).toBe("nord");
-  expect(getTheme("unknown").id).toBe("nord");
-  const mixed = getTheme("hybrid-emerald");
+  expect(THEMES).toHaveLength(20);
+  expect(THEMES[0].id).toBe("graphite");
+  expect(getTheme("nord").id).toBe("graphite");
+  expect(getTheme("unknown").id).toBe("graphite");
+  expect(getTheme("hybrid-emerald").id).toBe("hybrid-github");
+  expect(getTheme("hybrid-blue").id).toBe("hybrid-github");
+  expect(getTheme("hybrid-paper").id).toBe("hybrid-github");
+  expect(getTheme("hybrid-rose").id).toBe("hybrid-github");
+  const mixed = getTheme("hybrid-github");
   expect(themeCategory(mixed)).toBe("mixed");
   expect(mixed.ui.panel).not.toBe(mixed.term.background);
   applyTheme(mixed);
@@ -27,7 +32,7 @@ it("filters mixed themes, searches by name and selects a preset", () => {
   const onChange = vi.fn();
   const { container } = render(
     <SettingsModal
-      settings={{ themeId: "nord", fontSize: 14, fontFamily: "monospace" }}
+      settings={{ themeId: "graphite", fontSize: 14, fontFamily: "monospace" }}
       onChange={onChange}
       onClose={() => {}}
     />,
@@ -38,10 +43,10 @@ it("filters mixed themes, searches by name and selects a preset", () => {
   expect(
     container.querySelectorAll(".theme-card").length ||
       document.querySelectorAll(".theme-card").length,
-  ).toBe(8);
-  fireEvent.click(screen.getByRole("button", { name: /Emerald · 翡翠工作台/ }));
+  ).toBe(3);
+  fireEvent.click(screen.getByRole("button", { name: /GitHub · 柔夜/ }));
   expect(onChange).toHaveBeenCalledWith(
-    expect.objectContaining({ themeId: "hybrid-emerald" }),
+    expect.objectContaining({ themeId: "hybrid-github" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "全部", exact: true }));
   fireEvent.change(screen.getByLabelText("搜索主题"), {

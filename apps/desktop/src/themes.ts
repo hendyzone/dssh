@@ -43,25 +43,25 @@ export interface ThemePreset {
 
 export const THEMES: ThemePreset[] = [
   {
-    id: "nord",
-    name: "Nord · 冷灰蓝",
-    description: "低饱和蓝灰，清晰沉稳",
+    id: "graphite",
+    name: "Graphite · 石墨黑",
+    description: "中性深灰，少量蓝色点缀",
     ui: {
-      bg: "#2e3440",
-      panel: "#2e3440",
-      panelAlt: "#3b4252",
-      fg: "#eceff4",
-      muted: "#a7b1c2",
-      accent: "#88c0d0",
-      border: "#4c566a",
-      danger: "#bf616a",
+      bg: "#17191d",
+      panel: "#1c1f24",
+      panelAlt: "#22262d",
+      fg: "#e6eaf0",
+      muted: "#9ba6b7",
+      accent: "#80b4ff",
+      border: "#363e4b",
+      danger: "#ff8792",
     },
     term: {
-      background: "#2e3440",
-      foreground: "#d8dee9",
-      cursor: "#88c0d0",
-      cursorAccent: "#2e3440",
-      selectionBackground: "#434c5e",
+      background: "#17191d",
+      foreground: "#e6eaf0",
+      cursor: "#80b4ff",
+      cursorAccent: "#17191d",
+      selectionBackground: "#34465f",
     },
   },
   {
@@ -84,28 +84,6 @@ export const THEMES: ThemePreset[] = [
       cursor: "#1e66f5",
       cursorAccent: "#eff1f5",
       selectionBackground: "#ccd0da",
-    },
-  },
-  {
-    id: "graphite",
-    name: "Graphite · 石墨黑",
-    description: "中性深灰，少量蓝色点缀",
-    ui: {
-      bg: "#17191d",
-      panel: "#1c1f24",
-      panelAlt: "#22262d",
-      fg: "#e6eaf0",
-      muted: "#9ba6b7",
-      accent: "#80b4ff",
-      border: "#363e4b",
-      danger: "#ff8792",
-    },
-    term: {
-      background: "#17191d",
-      foreground: "#e6eaf0",
-      cursor: "#80b4ff",
-      cursorAccent: "#17191d",
-      selectionBackground: "#34465f",
     },
   },
   {
@@ -203,8 +181,17 @@ export function themeCategory(theme: ThemePreset): "dark" | "light" | "mixed" {
   );
 }
 
+const LEGACY_THEME_ALIASES: Record<string, string> = {
+  nord: "graphite",
+  "hybrid-emerald": "hybrid-github",
+  "hybrid-blue": "hybrid-github",
+  "hybrid-paper": "hybrid-github",
+  "hybrid-rose": "hybrid-github",
+};
+
 export function getTheme(id: string): ThemePreset {
-  const theme = THEMES.find((t) => t.id === id) ?? THEMES[0];
+  const resolvedId = LEGACY_THEME_ALIASES[id] ?? id;
+  const theme = THEMES.find((t) => t.id === resolvedId) ?? THEMES[0];
   return {
     ...theme,
     term: { ...theme.term, selectionForeground: theme.term.foreground },

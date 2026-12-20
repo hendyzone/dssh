@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { THEMES, getTheme, themeCategory } from "../src/themes";
+import { EXTRA_THEMES } from "../src/themePresets";
 
 function luminance(hex: string): number {
   const value = hex.replace("#", "");
@@ -37,9 +38,8 @@ describe("theme contrast", () => {
     expect(failures).toEqual([]);
   });
 
-  it("registers the four new mixed themes", () => {
+  it("registers the three new mixed themes", () => {
     for (const id of [
-      "hybrid-nord",
       "hybrid-catppuccin",
       "hybrid-rose-pine",
       "hybrid-github",
@@ -49,9 +49,16 @@ describe("theme contrast", () => {
     }
   });
 
-  it("lowers Studio terminal contrast without changing One Dark Pro", () => {
-    expect(getTheme("hybrid-blue").term.background).toBe("#21252b");
-    expect(getTheme("hybrid-blue").term.black).toBe("#282c34");
-    expect(getTheme("one-dark-pro").term.background).toBe("#282c34");
+  it("removes the five dropped theme ids", () => {
+    for (const id of [
+      "nord",
+      "hybrid-emerald",
+      "hybrid-blue",
+      "hybrid-paper",
+      "hybrid-rose",
+    ]) {
+      expect(THEMES.some((t) => t.id === id)).toBe(false);
+      expect(EXTRA_THEMES.some((t) => t.id === id)).toBe(false);
+    }
   });
 });

@@ -208,18 +208,6 @@ const ink = preset(
   ["#f08088", "#8ed4a1", "#e7c779", "#83b3f5", "#bda0eb", "#80d0db"],
 );
 
-const nordLight = preset(
-  "hybrid-nord-light",
-  "Nord Light",
-  "雪原浅灰蓝面板",
-  "light",
-  "#eceff4",
-  "#e5e9f0",
-  "#2e3440",
-  "#4c566a",
-  "#d8dee9",
-  ["#bf616a", "#a3be8c", "#ebcb8b", "#5e81ac", "#b48ead", "#88c0d0"],
-);
 const catppuccinMacchiato = preset(
   "hybrid-catppuccin-dark",
   "Macchiato",
@@ -280,46 +268,6 @@ const githubDarkDimmed = preset(
   "#444c56",
   ["#f47067", "#57ab5a", "#c69026", "#539bf5", "#b083f0", "#39c5cf"],
 );
-const studioPanel = preset(
-  "hybrid-blue-panel",
-  "Studio Panel",
-  "浅灰工具面板",
-  "light",
-  "#f5f6f8",
-  "#eceef1",
-  "#24292f",
-  "#57606a",
-  "#d0d7de",
-  ["#b42332", "#1a7431", "#846000", "#0969da", "#8250df", "#087e8b"],
-);
-const studioTerminal = preset(
-  "hybrid-blue-terminal",
-  "Studio Terminal",
-  "柔和 One Dark 终端",
-  "dark",
-  "#21252b",
-  "#282c34",
-  "#abb2bf",
-  "#9da5b4",
-  "#3e4452",
-  ["#e05561", "#8cc265", "#d18f52", "#4aa5f0", "#c162de", "#42b3c2"],
-);
-Object.assign(studioTerminal.term, {
-  white: "#d7dae0",
-  brightBlack: "#4f5666",
-  brightRed: "#ff616e",
-  brightGreen: "#a5e075",
-  brightYellow: "#f0a45d",
-  brightBlue: "#4dc4ff",
-  brightMagenta: "#de73ff",
-  brightCyan: "#4cd1e0",
-  brightWhite: "#e6e6e6",
-});
-// Paper Night 的面板沿用 Solarized 暖纸底色，略提亮以满足对比度下限。
-const solarPaperPanel = {
-  ...solarLight,
-  ui: { ...solarLight.ui, panel: "#f2ecdc", panelAlt: "#f2ecdc" },
-};
 function lazyBase(id: string): () => ThemePreset {
   return () => {
     const theme = THEMES.find((t) => t.id === id);
@@ -379,46 +327,6 @@ export const EXTRA_THEMES: ThemePreset[] = [
   ocean,
   forest,
   ink,
-  mixed(
-    "hybrid-emerald",
-    "Emerald · 翡翠工作台",
-    "浅色工具面板＋炭黑终端，清爽绿点缀",
-    graphiteLight,
-    classic,
-    "#16834a",
-  ),
-  mixed(
-    "hybrid-blue",
-    "Studio · 蓝白工作台",
-    "浅灰工具面板＋柔和 One Dark 终端",
-    studioPanel,
-    studioTerminal,
-    "#2563eb",
-  ),
-  mixed(
-    "hybrid-paper",
-    "Paper Night · 暖纸夜色",
-    "暖纸工具面板＋深青终端",
-    solarPaperPanel,
-    solarDark,
-    "#267d84",
-  ),
-  mixed(
-    "hybrid-rose",
-    "Rose Night · 玫瑰夜色",
-    "暖白工具面板＋Dracula 终端",
-    roseLight,
-    dracula,
-    "#8a527c",
-  ),
-  mixedFrom(
-    "hybrid-nord",
-    "Nord 雪原",
-    "雪原浅灰蓝面板＋Nord 深蓝灰终端",
-    nordLight,
-    lazyBase("nord"),
-    "#5e81ac",
-  ),
   mixedFrom(
     "hybrid-catppuccin",
     "Catppuccin · 奶霜夜",
@@ -427,7 +335,7 @@ export const EXTRA_THEMES: ThemePreset[] = [
     catppuccinMacchiato,
     "#8839ef",
   ),
-  mixedFrom(
+  mixed(
     "hybrid-rose-pine",
     "Rosé Pine · 晨昏",
     "Dawn 暖米面板＋Moon 终端",
@@ -435,7 +343,7 @@ export const EXTRA_THEMES: ThemePreset[] = [
     rosePineMoon,
     "#286983",
   ),
-  mixedFrom(
+  mixed(
     "hybrid-github",
     "GitHub · 柔夜",
     "GitHub 浅色面板＋Dark Dimmed 终端",
