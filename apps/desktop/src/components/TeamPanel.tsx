@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { emptyProfile, type CollaborationProfile } from "../lib/collaboration";
 import { useTeamService } from "../lib/teamService";
 import type { SessionInfo } from "../types";
@@ -12,7 +12,7 @@ import { teamLookupScope, type BoardSource, type ProjectReason, type TeamLookupS
 import { paneTeamProject } from "../lib/tmuxGroups";
 import { restoreTeamWindowOnce } from "../lib/teamWindowSync";
 
-export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange, navigation, onClose, standaloneLookup = false, taskLookup, onOpenTaskDetail, officeSnapshot, officeVisible = true, onPopOut, onRoomOpenChange, focusMember, onFocused, teamWindowHost}: {
+export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange, navigation, onClose, standaloneLookup = false, taskLookup, onOpenTaskDetail, officeSnapshot, officeVisible = true, onPopOut, onRoomOpenChange, focusMember, onFocused, teamWindowHost, headerActions}: {
   onLookupScopeChange?: (paneId:string,scope?:TeamLookupScope)=>void;
   sessionId: string; pane?: SessionInfo; profile?: CollaborationProfile; navigation: TeamNavigation; onClose: () => void;
   standaloneLookup?: boolean;
@@ -24,6 +24,7 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
   focusMember?: {project: string; key: string; seq: number}; onFocused?: () => void;
   /** Set only by the app shell: enables publishing to (and restoring) the standalone team window. */
   teamWindowHost?: boolean;
+  headerActions?: ReactNode;
 }) {
   // At most once per app launch, and only for the real host instance: reopen a team window
   // left open last session (工作现场恢复). A module-level guard survives this panel being
@@ -43,7 +44,7 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
   useEffect(()=>{if(!pane)return;onLookupScopeChange?.(pane.id,lookupScope);return()=>onLookupScopeChange?.(pane.id,undefined);},[pane?.id,lookupScope?.key,onLookupScopeChange]);
   const active = {...emptyProfile(), ...(profile?.project===project?profile:{}), enabled:true, membersEnabled:true, project:project??""};
   return <aside className="workspace-panel collaboration-panel">
-    <header data-panel-drag-handle tabIndex={0}><strong>团队{project ? ` · ${project}` : ""}</strong><Button variant="ghost" size="icon-sm" aria-label="关闭团队" onClick={onClose}><IconClose/></Button></header>
+    <header data-panel-drag-handle tabIndex={0}><strong>团队{project ? ` · ${project}` : ""}</strong><span className="panel-header-actions">{headerActions}<Button variant="ghost" size="icon-sm" aria-label="关闭团队" onClick={onClose}><IconClose/></Button></span></header>
     <div className="collaboration-content">
       {taskLookup?.source && (lookupScope || standaloneLookup) && onOpenTaskDetail && <TaskLookup source={taskLookup.source} inferred={taskLookup.inferred} teamScope={lookupScope} onOpenTaskDetail={onOpenTaskDetail}/>}
       {!service.url ? (profile?.enabled && profile.membersEnabled ?

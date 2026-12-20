@@ -7,12 +7,14 @@ export default function PanelDock({
   children,
   side: controlledSide,
   onSideChange,
+  notice,
 }: {
   kind: string;
   children: ReactNode;
   /** Controlled by the shared side-panel layout when provided; omitting keeps the legacy per-panel behavior. */
   side?: "left" | "right";
   onSideChange?: (side: "left" | "right") => void;
+  notice?: string;
 }) {
   const key = `dssh.panel-side.${kind}`;
   const drag = useRef<{
@@ -144,6 +146,11 @@ export default function PanelDock({
       }}
     >
       <div className="panel-width-handle" {...sizing.separatorProps} />
+      {notice && (
+        <div className="panel-pin-notice" role="status">
+          {notice}
+        </div>
+      )}
       {children}
       {preview &&
         createPortal(

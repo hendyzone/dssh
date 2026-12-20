@@ -7,8 +7,11 @@ import { defaultLayout } from "../src/lib/sidePanelLayout";
 import {
   closeSide,
   defaultSideViews,
+  isPinnableView,
   openSideView,
+  pruneClosedPinnedViews,
   reconcileSideViews,
+  resolvePinnedPane,
   SIDE_VIEWS_KEY,
   toggleSide,
   toggleSideView,
@@ -395,4 +398,32 @@ it("keeps a single settings button reachable in the left rail when left is colla
   fireEvent.click(settingsBtn);
   expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
   view.unmount();
+});
+
+it("resolves pinned side views per view and prunes closed sessions", () => {
+  expect(isPinnableView("sftp")).toBe(true);
+  expect(isPinnableView("tmux")).toBe(true);
+  expect(isPinnableView("team")).toBe(true);
+  expect(isPinnableView("collaboration")).toBe(true);
+  expect(isPinnableView("connections")).toBe(false);
+  expect(isPinnableView("quota")).toBe(false);
+
+  const live = new Set(["pane-1", "pane-2"]);
+  const pinned = { sftp: "pane-1" };
+  expect(resolvePinnedPane("sftp", pinned, live, "pane-2")).toEqual({
+    paneId: "pane-1",
+    isPinned: true,
+  });
+  expect(resolvePinnedPane("tmux", pinned, live, "pane-2")).toEqual({
+    paneId: "pane-2",
+    isPinned: false,
+  });
+
+  const pruned = pruneClosedPinnedViews({ sftp: "pane-1", team: "pane-2" }, new Set(["pane-2"]));
+  expect(pruned.closedViews).toEqual(["sftp"]);
+  expect(pruned.next).toEqual({ team: "pane-2" });
+  expect(resolvePinnedPane("sftp", pruned.next, new Set(["pane-2"]), "pane-2")).toEqual({
+    paneId: "pane-2",
+    isPinned: false,
+  });
 });

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import SftpPanel from "../src/components/SftpPanel";
+import { restoreSyncUi, SFTP_SYNC_CWD_KEY } from "../src/lib/syncUi";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
@@ -74,4 +75,40 @@ it("does not let a late response from the previous session overwrite the new ses
   await at("/fast"); view.unmount();
   render(<SftpPanel {...props("fast-again", "fast")} />);
   await at("/fast");
+});
+
+it("renames terminal directory sync button, defaults off, persists globally, and responds to sync restore", async () => {
+  localStorage.clear();
+  const view = render(<SftpPanel {...props("sync-a")} terminalCwd="/start" />);
+  await at("/start");
+  const btn = screen.getByRole("button", { name: "同步终端目录" });
+  expect(btn.title).toBe("终端 cd 时面板自动跳到同一目录");
+  expect(btn.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.queryByRole("button", { name: "跟随" })).toBeNull();
+
+  // Default off: terminal cwd change does not jump
+  view.rerender(<SftpPanel {...props("sync-a")} terminalCwd="/changed-while-off" />);
+  await act(async () => {});
+  await at("/start");
+
+  // Enable: persists in localStorage and follows terminal cwd
+  fireEvent.click(btn);
+  expect(localStorage.getItem(SFTP_SYNC_CWD_KEY)).toBe("true");
+  expect(btn.getAttribute("aria-pressed")).toBe("true");
+  await at("/changed-while-off");
+  view.rerender(<SftpPanel {...props("sync-a")} terminalCwd="/next-dir" />);
+  await at("/next-dir");
+
+  // Persists across remount / new session
+  view.unmount();
+  const reopened = render(<SftpPanel {...props("sync-b")} terminalCwd="/b-start" />);
+  await at("/b-start");
+  expect(screen.getByRole("button", { name: "同步终端目录" }).getAttribute("aria-pressed")).toBe("true");
+
+  // Sync restore updates mounted panel immediately
+  act(() => {
+    restoreSyncUi({ [SFTP_SYNC_CWD_KEY]: "false" });
+  });
+  expect(screen.getByRole("button", { name: "同步终端目录" }).getAttribute("aria-pressed")).toBe("false");
+  reopened.unmount();
 });

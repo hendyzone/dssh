@@ -18,7 +18,8 @@ import remarkGfm from "remark-gfm";
 import { selectedPage, type PageTarget } from "../lib/webPages";
 import { IconClose, IconFolder, IconFile, IconChevronRight } from "./Icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { SFTP_SYNC_CWD_EVENT, SFTP_SYNC_CWD_KEY } from "../lib/syncUi";
 import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -59,6 +60,24 @@ interface SftpPanelProps {
   terminalCwd?: string;
   onClose: () => void;
   onOpenPage?: (target: PageTarget, sessionId: string) => void;
+  headerActions?: ReactNode;
+}
+
+function readSyncTerminalCwd(): boolean {
+  try {
+    return localStorage.getItem(SFTP_SYNC_CWD_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeSyncTerminalCwd(enabled: boolean): void {
+  try {
+    localStorage.setItem(SFTP_SYNC_CWD_KEY, String(enabled));
+    window.dispatchEvent(new Event(SFTP_SYNC_CWD_EVENT));
+  } catch {
+    /* storage is optional */
+  }
 }
 
 // 普通窗格不写入持久存储，应用重启后从自己的终端目录重新打开。
@@ -154,6 +173,7 @@ export default function SftpPanel({
   terminalCwd,
   onClose,
   onOpenPage,
+  headerActions,
 }: SftpPanelProps) {
   const [fileMenu, setFileMenu] = useState<{
     entry: FileEntry;
@@ -255,8 +275,24 @@ export default function SftpPanel({
     return () => clearTimeout(timer);
   }, [notice]);
   const visibleTransfers = transfers;
-  /** 跟随模式：终端 cd 时面板自动跳转 */
-  const [followTerminal, setFollowTerminal] = useState(false);
+  /** 同步终端目录：终端 cd 时面板自动跳到同一目录（全局持久，默认关） */
+  const [followTerminal, setFollowTerminal] = useState(readSyncTerminalCwd);
+  useEffect(() => {
+    const sync = () => setFollowTerminal(readSyncTerminalCwd());
+    window.addEventListener(SFTP_SYNC_CWD_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(SFTP_SYNC_CWD_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  const toggleFollowTerminal = () => {
+    setFollowTerminal((previous) => {
+      const next = !previous;
+      writeSyncTerminalCwd(next);
+      return next;
+    });
+  };
   const [loading, setLoading] = useState(false);
   const activeTransfers = transfers.filter(
     (transfer) => transfer.status === "active",
@@ -778,13 +814,15 @@ export default function SftpPanel({
           ⌖
         </Button>
         <Button
-          variant="ghost"
+          variant={followTerminal ? "secondary" : "ghost"}
           size="sm"
           type="button"
-          onClick={() => setFollowTerminal((v) => !v)}
-          title="跟随终端：终端 cd 时面板自动跳转"
+          className="sftp-sync-cwd-btn"
+          aria-pressed={followTerminal}
+          onClick={toggleFollowTerminal}
+          title="终端 cd 时面板自动跳到同一目录"
         >
-          跟随
+          同步终端目录
         </Button>
         <Button
           variant="ghost"
@@ -804,6 +842,7 @@ export default function SftpPanel({
         >
           ＋目录
         </Button>
+        {headerActions}
         <Button
           variant="ghost"
           size="icon-sm"

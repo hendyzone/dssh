@@ -8,7 +8,7 @@ import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Button } from "./ui/button";
 import { IconClose } from "./Icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 type ForwardType = "local" | "remote" | "dynamic";
@@ -34,7 +34,7 @@ type ForwardStatus = {
   running: boolean;
 };
 
-type Props = { sessionId: string; onClose: () => void };
+type Props = { sessionId: string; onClose: () => void; headerActions?: ReactNode };
 
 const colors = {
   panel: "var(--ui-panelAlt)",
@@ -73,7 +73,7 @@ function rulePayload(rule: ForwardRule): ForwardRule {
   };
 }
 
-export default function ForwardPanel({ sessionId, onClose }: Props) {
+export default function ForwardPanel({ sessionId, onClose, headerActions }: Props) {
   const [rules, setRules] = useState<PersistentForwardRule[]>([]);
   const [statuses, setStatuses] = useState<ForwardStatus[]>([]);
   const [ruleType, setRuleType] = useState<ForwardType>("local");
@@ -309,17 +309,20 @@ export default function ForwardPanel({ sessionId, onClose }: Props) {
         style={styles.header}
       >
         <strong>端口转发</strong>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          type="button"
-          onClick={onClose}
-          style={styles.close}
-          className="close-icon-btn"
-          aria-label="关闭"
-        >
-          <IconClose size={14} />
-        </Button>
+        <span className="panel-header-actions">
+          {headerActions}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            type="button"
+            onClick={onClose}
+            style={styles.close}
+            className="close-icon-btn"
+            aria-label="关闭"
+          >
+            <IconClose size={14} />
+          </Button>
+        </span>
       </header>
 
       <div style={styles.list}>

@@ -83,8 +83,8 @@ vi.mock("../src/components/TerminalView", () => ({
   },
 }));
 vi.mock("../src/components/MonitorBar", () => ({ default: () => null }));
-vi.mock("../src/components/SftpPanel", () => ({ default: (props: {paneId?: string; tmuxSessionName?: string; terminalCwd?: string; serverId?: string}) =>
-  <div data-testid="sftp-identity" data-pane={props.paneId} data-tmux={props.tmuxSessionName} data-cwd={props.terminalCwd} data-server={props.serverId}/> }));
+vi.mock("../src/components/SftpPanel", () => ({ default: (props: {paneId?: string; tmuxSessionName?: string; terminalCwd?: string; serverId?: string; headerActions?: React.ReactNode}) =>
+  <div data-testid="sftp-identity" data-pane={props.paneId} data-tmux={props.tmuxSessionName} data-cwd={props.terminalCwd} data-server={props.serverId}>{props.headerActions}</div> }));
 vi.mock("../src/components/ForwardPanel", () => ({ default: () => null }));
 
 beforeEach(() => {
@@ -605,6 +605,69 @@ it("follows the active team lock and releases it on pane switches and panel clos
  fireEvent.click(container.querySelectorAll(".tab")[0]);await waitFor(()=>expect(first()).toBe("shared"));
  fireEvent.click(screen.getByRole("button",{name:"关闭团队"}));await waitFor(()=>expect(first()).toBe("alpha"));
  expect(officeMock.publish.mock.lastCall?.[0].activeProject).toBe("alpha");
+});
+
+it("keeps team project lock and office activeProject on the pinned session until unpinned",async()=>{
+ localStorage.clear();terminalMock.connected=true;
+ const servers=await loadServers();const server=servers[0];
+ const one={id:"$21",created:21,name:"worker-alpha"};const two={id:"$22",created:22,name:"worker-beta"};
+ const member=(project:string,tmux:typeof one)=>({project,email:`${project}@example.invalid`,role:project,host:server.host,port:server.port,username:server.username,workdir:"/srv/example",tmux});
+ teamServiceMock.url="https://team.example.invalid/api/v1";teamServiceMock.projects=["alpha","beta"];
+ teamServiceMock.snapshots=Object.fromEntries([["alpha",one],["beta",two]].map(([project,tmux])=>[project,{project,seq:1,lseq:1,members:[member(project as string,tmux as typeof one)],ai:{},live:{},machines:{},offline:false,status:"online",identity:project}]));
+ saveLookupSettings({...defaultLookupSettings(),boardUrl:"https://board.example.invalid",lockedProject:"old-global",teamLocks:{[teamLookupScope(teamServiceMock.url,"alpha")!.key]:"shared"}});
+ vi.mocked(invoke).mockImplementation(async command=>command==="taskboard_get"?{status:200,body:JSON.stringify({projects:[{slug:"alpha",name:"Alpha"},{slug:"beta",name:"Beta"},{slug:"shared",name:"Shared"}]})}:[]);
+ saveWorkspace({tabs:[{id:"first",activePane:0,panes:[{id:"first-pane",server,tmux:one}]},{id:"second",activePane:0,panes:[{id:"second-pane",server,tmux:two}]}],activeTabId:"first",groups:[],cwds:{}});
+ const {container}=render(<App/>);await act(async()=>{});
+ const first=()=>screen.getByTestId("terminal-first-pane").getAttribute("data-task-project");
+ const second=()=>screen.getByTestId("terminal-second-pane").getAttribute("data-task-project");
+ fireEvent.click(screen.getByRole("button",{name:"团队 · 打开成员终端"}));await waitFor(()=>expect(first()).toBe("shared"));
+ const pinBtn=screen.getByRole("button",{name:"固定到当前会话"});
+ expect(pinBtn.getAttribute("aria-pressed")).toBe("false");
+ fireEvent.click(pinBtn);
+ const unpinBtn=screen.getByRole("button",{name:"取消固定"});
+ expect(unpinBtn.getAttribute("aria-pressed")).toBe("true");
+ expect(unpinBtn.textContent).toContain("已固定");
+ fireEvent.click(container.querySelectorAll(".tab")[1]);await act(async()=>{});
+ expect(first()).toBe("shared");
+ expect(second()).toBe("beta");
+ expect(officeMock.publish.mock.lastCall?.[0].activeProject).toBe("alpha");
+ fireEvent.click(screen.getByRole("button",{name:"取消固定"}));
+ await waitFor(()=>expect(first()).toBe("alpha"));
+ expect(second()).toBe("beta");
+ expect(officeMock.publish.mock.lastCall?.[0].activeProject).toBe("beta");
+});
+
+it("pins SFTP to a session across tab switches and restores follow with notice when the pinned session closes", async () => {
+  localStorage.clear();
+  terminalMock.connected = true;
+  const servers = await loadServers();
+  saveWorkspace({
+    tabs: [
+      { id: "tab-a", activePane: 0, panes: [{ id: "pane-a", server: servers[0] }] },
+      { id: "tab-b", activePane: 0, panes: [{ id: "pane-b", server: servers[0] }] },
+    ],
+    activeTabId: "tab-a",
+    groups: [],
+    cwds: { "pane-a": "/dir-a", "pane-b": "/dir-b" },
+  });
+  const { container } = render(<App />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "文件 · SFTP" }));
+  expect(screen.getByTestId("sftp-identity").dataset.pane).toBe("pane-a");
+
+  // Pin SFTP to pane-a and switch to tab-b -> SFTP stays on pane-a
+  fireEvent.click(screen.getByRole("button", { name: "固定到当前会话" }));
+  expect(screen.getByRole("button", { name: "取消固定" }).getAttribute("data-pinned")).toBe("true");
+  fireEvent.click(container.querySelectorAll(".tab")[1]);
+  await act(async () => {});
+  expect(screen.getByTestId("sftp-identity").dataset.pane).toBe("pane-a");
+
+  // Close tab-a -> SFTP unpins automatically, follows pane-b, and shows status notice
+  const closeTabA = within(container.querySelectorAll(".tab")[0] as HTMLElement).getByRole("button", { name: "关闭标签" });
+  fireEvent.click(closeTabA);
+  await waitFor(() => expect(screen.getByTestId("sftp-identity").dataset.pane).toBe("pane-b"));
+  expect(screen.getByRole("button", { name: "固定到当前会话" }).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("status").textContent).toContain("已固定的会话已关闭，恢复跟随");
 });
 
 
