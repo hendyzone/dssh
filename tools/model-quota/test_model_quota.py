@@ -323,6 +323,31 @@ class ChannelTests(Base):
         self.assertEqual(r["code"], "not_installed")
 
 
+class TimestampTests(Base):
+    def test_ts_keeps_timezone(self):
+        cases = {
+            "UTC": ("12-20 20:53 UTC", "12-20 19:22 UTC"),
+            "Asia/Shanghai": ("12-21 04:53 UTC+8", "12-21 03:22 UTC+8"),
+            "Asia/Kolkata": ("12-21 02:23 UTC+5:30", "12-21 00:52 UTC+5:30"),
+            "America/New_York": ("12-20 15:53 UTC-5", "12-20 14:22 UTC-5"),
+        }
+        old = os.environ.get("TZ")
+        try:
+            for tz, (epoch_expected, iso_expected) in cases.items():
+                os.environ["TZ"] = tz
+                time.tzset()
+                with self.subTest(tz=tz):
+                    self.assertEqual(self.mq.ts(1797800000), epoch_expected)
+                    self.assertEqual(self.mq.ts("2026-12-20T19:22:00Z"), iso_expected)
+                    self.assertIsNone(self.mq.ts(None))
+        finally:
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            time.tzset()
+
+
 class OutputTests(Base):
     def test_scrub_and_network_hint(self):
         self.assertEqual(self.mq.scrub("Bearer abcdefghijkl sk-abcdefghijk eyJabcdefghij"), "Bearer *** sk-*** eyJ***")
