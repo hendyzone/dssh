@@ -1,6 +1,6 @@
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { aiProviders, type AiProvider } from "../lib/aiStatus";
 import {
@@ -41,12 +41,14 @@ export default function TasksPanel({
   sessionId,
   serverName,
   statusError,
+  headerActions,
 }: {
   onClose: () => void;
   onSelect: (id: string) => void;
   sessionId?: string;
   serverName?: string;
   statusError?: string;
+  headerActions?: ReactNode;
 }) {
   const tasks = useTasks();
   const [error, setError] = useState("");
@@ -72,9 +74,12 @@ export default function TasksPanel({
     <aside className="workspace-panel">
       <header data-panel-drag-handle tabIndex={0}>
         <strong>任务状态</strong>
-        <Button variant="ghost" size="icon-sm" title="关闭" onClick={onClose}>
-          <IconClose />
-        </Button>
+        <span className="panel-header-actions">
+          {headerActions}
+          <Button variant="ghost" size="icon-sm" title="关闭" onClick={onClose}>
+            <IconClose />
+          </Button>
+        </span>
       </header>
       <div className="workspace-actions">
         <Button variant="outline" size="sm" onClick={acknowledgeTasks}>

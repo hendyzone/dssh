@@ -174,3 +174,54 @@ export function toggleSide(
     ? { ...state, left: target, lastLeft: target }
     : { ...state, right: target, lastRight: target };
 }
+
+/** Views whose content follows the active terminal pane and can be pinned to a session. */
+export const PINNABLE_VIEWS: ReadonlySet<PanelId> = new Set<PanelId>([
+  "sftp",
+  "tmux",
+  "team",
+  "collaboration",
+  "changes",
+  "tasks",
+  "forward",
+  "monitor",
+]);
+
+export function isPinnableView(id: PanelId): boolean {
+  return PINNABLE_VIEWS.has(id);
+}
+
+/** Per-view pinned session (pane ID), kept in memory only (not persisted across restarts). */
+export type PinnedSideViews = Partial<Record<PanelId, string>>;
+
+export function resolvePinnedPane(
+  view: PanelId,
+  pinned: PinnedSideViews,
+  livePaneIds: ReadonlySet<string>,
+  activePaneId: string | undefined,
+): { paneId: string | undefined; isPinned: boolean } {
+  const pinnedPaneId = isPinnableView(view) ? pinned[view] : undefined;
+  if (pinnedPaneId && livePaneIds.has(pinnedPaneId)) {
+    return { paneId: pinnedPaneId, isPinned: true };
+  }
+  return { paneId: activePaneId, isPinned: false };
+}
+
+export function pruneClosedPinnedViews(
+  pinned: PinnedSideViews,
+  livePaneIds: ReadonlySet<string>,
+): { next: PinnedSideViews; closedViews: PanelId[] } {
+  const closedViews: PanelId[] = [];
+  let changed = false;
+  const next: PinnedSideViews = {};
+  for (const [key, paneId] of Object.entries(pinned) as [PanelId, string | undefined][]) {
+    if (!paneId) continue;
+    if (livePaneIds.has(paneId)) {
+      next[key] = paneId;
+    } else {
+      closedViews.push(key);
+      changed = true;
+    }
+  }
+  return changed ? { next, closedViews } : { next: pinned, closedViews };
+}

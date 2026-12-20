@@ -8,10 +8,6 @@ import { officeRoleRank, officeStatusCounts, type OfficeMember, type OfficeServi
 import { projectDisplayName, useProjectAliases } from "../lib/projectAlias";
 import "./TeamOffice.css";
 
-const FOLLOW_KEY = "dssh.office.follow.v1";
-function readFollow() {
-  try { return localStorage.getItem(FOLLOW_KEY) !== "false"; } catch { return true; }
-}
 const SCALE_KEY = "dssh.office.scale.v1";
 type OfficeScale = number;
 type ScaleMode = "auto" | "1" | "2" | "3";
@@ -184,7 +180,6 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
   const aliases=useProjectAliases();
   const mailContainer=useRef<HTMLDivElement>(null);
   const projectElements = useRef(new Map<string, HTMLElement>());
-  const [follow, setFollow] = useState(readFollow);
   const lastFollow = useRef("");
   const [scrollProject, setScrollProject] = useState("");
   const [manualHidden, setManualHidden] = useState(false);
@@ -212,10 +207,6 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [fullscreen, onFullscreenChange, visible]);
-  const changeFollow = (enabled: boolean) => {
-    setFollow(enabled);
-    try { localStorage.setItem(FOLLOW_KEY, String(enabled)); } catch { /* storage is optional */ }
-  };
   const [scaleMode, setScaleMode] = useState<ScaleMode>(readScale);
   const [roomSize, setRoomSize] = useState({width: 0, height: 0});
   const compactWall = roomSize.height < 520;
@@ -227,7 +218,6 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
     if (newClosed.length) setCollapsed(previous => new Set([...previous, ...newClosed.map(project => project.id)]));
   }, [snapshot.projects]);
   useEffect(() => {
-    if (!follow) { lastFollow.current = ""; setScrollProject(""); return; }
     const matches = snapshot.projects.filter(project => project.name === snapshot.activeProject);
     if (!matches.length) { lastFollow.current = ""; setScrollProject(""); return; }
     const identity = JSON.stringify(matches.map(project => project.id));
@@ -236,7 +226,7 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
     const ids = new Set(matches.map(project => project.id));
     setCollapsed(new Set(snapshot.projects.filter(project => !ids.has(project.id)).map(project => project.id)));
     setScrollProject(matches[0].id);
-  }, [follow, snapshot.activeProject, snapshot.projects]);
+  }, [snapshot.activeProject, snapshot.projects]);
   useEffect(() => {
     const project = projectElements.current.get(scrollProject);
     if (project && mailContainer.current) mailContainer.current.scrollTo?.({top: project.offsetTop, behavior: "auto"});
@@ -307,7 +297,7 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
     return next;
   });
   return <section className="team-office" aria-label="公司办公室" data-paused={String(paused)} data-motion={motion?"on":"off"} data-phase={phase}
-    data-follow={String(follow)} data-fullscreen={String(fullscreen)} data-top-hidden={String(topHidden)}
+    data-fullscreen={String(fullscreen)} data-top-hidden={String(topHidden)}
     onMouseMove={event => {
       const y = event.clientY - event.currentTarget.getBoundingClientRect().top;
       if ((fullscreen || manualHidden) && y >= 0 && y < 8) setPeek(true);
@@ -317,7 +307,6 @@ export default function TeamOffice({snapshot, visible = true, onPopOut, onOpenMe
     style={{"--office-text": textScale(scale), "--office-columns": scaleMode === "auto" ? grid.columns : undefined, "--office-station-width": `${Math.max(160, 96 * scale * furnitureFactor)}px`} as CSSProperties}>
     {topHidden && <button className="office-top-reveal" aria-label="显示顶部" onFocus={() => setPeek(true)} onClick={() => setPeek(true)}/>}
     <header className="office-toolbar"><span className="office-overview"><span className="office-service-dot" data-online={String(snapshot.service?.state === "online")} aria-label={snapshot.service?.state === "online" ? "服务在线" : "服务未连接"}/><span>工作中 {totals.running} · 卡住 {totals.stuck} · 等待 {totals.waiting}</span></span><div>
-      <label><input type="checkbox" checked={follow} onChange={event => changeFollow(event.target.checked)}/>跟随当前窗口</label>
       <button type="button" onClick={() => {setManualHidden(value => !value);setPeek(false);}}>{manualHidden ? "显示顶部" : "隐藏顶部"}</button>
       {onFullscreenChange && <button type="button" onClick={() => void requestFullscreen(!fullscreen)}>{fullscreen ? "退出全屏" : "全屏"}</button>}
       <label><select aria-label="房间像素缩放" value={scaleMode} onChange={event => changeScale(event.target.value as ScaleMode)}>
