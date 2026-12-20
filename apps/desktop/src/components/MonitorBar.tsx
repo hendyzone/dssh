@@ -28,6 +28,7 @@ export default function MonitorBar({
   onDetailsToggle,
   targetId,
   center,
+  headerActions,
 }: {
   backendId: string | null;
   detailsOpen?: boolean;
@@ -35,6 +36,7 @@ export default function MonitorBar({
   targetId?: string;
   /** Middle of the bar (current pane member); gets only the space the monitor leaves free. */
   center?: ReactNode;
+  headerActions?: ReactNode;
 }) {
   const [enabled, setEnabled] = useState(false);
   const [localExpanded, setExpanded] = useState(false);
@@ -57,6 +59,7 @@ export default function MonitorBar({
           targetId={targetId}
           expanded={expanded}
           center={center}
+          headerActions={headerActions}
           onExpand={toggle}
           onClose={close}
           onStop={() => {
@@ -90,6 +93,7 @@ function MonitorSession({
   targetId,
   expanded,
   center,
+  headerActions,
   onExpand,
   onClose,
   onStop,
@@ -98,6 +102,7 @@ function MonitorSession({
   targetId?: string;
   expanded: boolean;
   center?: ReactNode;
+  headerActions?: ReactNode;
   onExpand: () => void;
   onClose: () => void;
   onStop: () => void;
@@ -249,15 +254,18 @@ function MonitorSession({
                       : "等待首次采样"}
                 </span>
               </div>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="close-icon-btn"
-                onClick={close}
-                aria-label="收起监控详情"
-              >
-                <IconClose size={14} />
-              </Button>
+              <span className="panel-header-actions">
+                {headerActions}
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="close-icon-btn"
+                  onClick={close}
+                  aria-label="收起监控详情"
+                >
+                  <IconClose size={14} />
+                </Button>
+              </span>
             </header>
             {!stats ? (
               <div className="monitor-empty">

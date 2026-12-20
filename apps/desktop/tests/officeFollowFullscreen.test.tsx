@@ -25,20 +25,21 @@ beforeEach(()=>{
 afterEach(()=>{vi.restoreAllMocks();HTMLElement.prototype.scrollTo=originalScroll;localStorage.clear();});
 const root=()=>screen.getByRole("region",{name:"公司办公室"});
 const collapsed=(project:string)=>screen.getByRole("region",{name:`项目 ${project}`}).querySelector(".office-project-floor")!.hasAttribute("hidden");
-it("follows only a known active project, persists opt-out, and keeps unknown focus from switching projects",()=>{
+it("follows only a known active project, omits the legacy follow checkbox, and keeps unknown focus from switching projects",()=>{
+ localStorage.setItem("dssh.office.follow.v1","false");
  const view=render(<TeamOffice snapshot={snapshot("beta")}/>);
+ expect(screen.queryByRole("checkbox",{name:"跟随当前窗口"})).toBeNull();
  expect(collapsed("alpha")).toBe(true);expect(collapsed("beta")).toBe(false);expect(scroll).toHaveBeenCalled();
  view.rerender(<TeamOffice snapshot={snapshot("alpha")}/>);expect(collapsed("alpha")).toBe(false);expect(collapsed("beta")).toBe(true);
  view.rerender(<TeamOffice snapshot={snapshot("not-present")}/>);expect(collapsed("alpha")).toBe(false);expect(collapsed("beta")).toBe(true);
- fireEvent.click(screen.getByRole("checkbox",{name:"跟随当前窗口"}));
- expect(root().getAttribute("data-follow")).toBe("false");expect(localStorage.getItem("dssh.office.follow.v1")).toBe("false");
- view.rerender(<TeamOffice snapshot={snapshot("beta")}/>);expect(collapsed("alpha")).toBe(false);expect(collapsed("beta")).toBe(true);
- view.unmount();render(<TeamOffice snapshot={snapshot("beta")}/>);expect(root().getAttribute("data-follow")).toBe("false");
+ expect(localStorage.getItem("dssh.office.follow.v1")).toBe("false");
 });
-it("does not fail when follow preference storage is unavailable",()=>{
+it("does not fail when office preference storage is unavailable",()=>{
  vi.spyOn(Storage.prototype,"getItem").mockImplementation(()=>{throw Error("Unavailable");});vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw Error("Unavailable");});
- render(<TeamOffice snapshot={snapshot("beta")}/>);expect(root().getAttribute("data-follow")).toBe("true");
- fireEvent.click(screen.getByRole("checkbox",{name:"跟随当前窗口"}));expect(root().getAttribute("data-follow")).toBe("false");
+ render(<TeamOffice snapshot={snapshot("beta")}/>);
+ expect(screen.queryByRole("checkbox",{name:"跟随当前窗口"})).toBeNull();
+ expect(collapsed("beta")).toBe(false);
+ expect(collapsed("alpha")).toBe(true);
 });
 it("passes the native snapshot's project string through the real sync hook without credentials",async()=>{
  render(<OfficeWindow/>);await screen.findByRole("region",{name:"项目 beta"});

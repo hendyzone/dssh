@@ -8,6 +8,7 @@ export default function PanelDock({
   side: controlledSide,
   drawer = false,
   onSideChange,
+  notice,
 }: {
   kind: string;
   children: ReactNode;
@@ -15,6 +16,7 @@ export default function PanelDock({
   side?: "left" | "right";
   drawer?: boolean;
   onSideChange?: (side: "left" | "right") => void;
+  notice?: string;
 }) {
   const drag = useRef<{
     started: boolean;
@@ -124,6 +126,11 @@ export default function PanelDock({
       }}
     >
       <div className="panel-width-handle" {...sizing.separatorProps} />
+      {notice && (
+        <div className="panel-pin-notice" role="status">
+          {notice}
+        </div>
+      )}
       {children}
       {preview &&
         createPortal(

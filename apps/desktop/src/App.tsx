@@ -26,15 +26,20 @@ import {
 } from "./lib/sidePanelLayout";
 import {
   closeSide,
+  isPinnableView,
   loadSideViews,
   openSideView,
+  pruneClosedPinnedViews,
   reconcileSideViews,
+  resolvePinnedPane,
   saveSideViews,
   SIDE_VIEWS_EVENT,
   toggleSide,
   toggleSideView,
+  type PinnedSideViews,
   type SideViewsState,
 } from "./lib/sideViews";
+import PanelPinButton from "./components/PanelPinButton";
 import CollaborationPanel from "./components/CollaborationPanel";
 import TeamPanel from "./components/TeamPanel";
 import { useOfficeMail } from "./lib/useOfficeMail";
@@ -550,8 +555,115 @@ export default function App() {
   useEffect(()=>{
     if(desktopFeatures && workspaceReady)try{saveDetachedPreviews(detached.entries);}catch(error){setWorkspaceError(String(error));}
   },[workspaceReady,detached.entries]);
-  const collaborationPane=tabs.find(t=>t.id===activeTabId)?.panes[tabs.find(t=>t.id===activeTabId)?.activePane??0];
+  const [pinnedViews, setPinnedViews] = useState<PinnedSideViews>({});
+  const [pinNotices, setPinNotices] = useState<Partial<Record<PanelId, string>>>({});
+  const pinNoticeTimers = useRef<Partial<Record<PanelId, number>>>({});
+  useEffect(() => () => {
+    Object.values(pinNoticeTimers.current).forEach((timer) => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    });
+  }, []);
+  const clearPinNotice = useCallback((view: PanelId) => {
+    const existing = pinNoticeTimers.current[view];
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      delete pinNoticeTimers.current[view];
+    }
+    setPinNotices((prev) => {
+      if (!prev[view]) return prev;
+      const next = { ...prev };
+      delete next[view];
+      return next;
+    });
+  }, []);
+  const showPinNotice = useCallback((view: PanelId, message: string) => {
+    const existing = pinNoticeTimers.current[view];
+    if (existing !== undefined) window.clearTimeout(existing);
+    setPinNotices((prev) => ({ ...prev, [view]: message }));
+    pinNoticeTimers.current[view] = window.setTimeout(() => {
+      delete pinNoticeTimers.current[view];
+      setPinNotices((prev) => {
+        if (!prev[view]) return prev;
+        const next = { ...prev };
+        delete next[view];
+        return next;
+      });
+    }, 5000);
+  }, []);
+  const livePaneMap = useMemo(() => {
+    const map = new Map<string, { tab: TabInfo; pane: SessionInfo }>();
+    for (const tab of tabs) {
+      for (const pane of tab.panes) {
+        map.set(pane.id, { tab, pane });
+      }
+    }
+    return map;
+  }, [tabs]);
+  const livePaneIds = useMemo(() => new Set(livePaneMap.keys()), [livePaneMap]);
+  useEffect(() => {
+    const { next, closedViews } = pruneClosedPinnedViews(pinnedViews, livePaneIds);
+    if (!closedViews.length) return;
+    setPinnedViews(next);
+    closedViews.forEach((view) => showPinNotice(view, "已固定的会话已关闭，恢复跟随"));
+  }, [pinnedViews, livePaneIds, showPinNotice]);
+  const togglePinView = useCallback((view: PanelId, currentPaneId: string | undefined) => {
+    if (!isPinnableView(view)) return;
+    clearPinNotice(view);
+    setPinnedViews((prev) => {
+      if (prev[view]) {
+        const next = { ...prev };
+        delete next[view];
+        return next;
+      }
+      if (!currentPaneId) return prev;
+      return { ...prev, [view]: currentPaneId };
+    });
+  }, [clearPinNotice]);
+  const collaborationTab = tabs.find(t => t.id === activeTabId);
+  const collaborationPane = collaborationTab?.panes[collaborationTab.activePane ?? 0];
+  const resolveViewTarget = (view: PanelId) => {
+    const { paneId, isPinned } = resolvePinnedPane(view, pinnedViews, livePaneIds, collaborationPane?.id);
+    const entry = paneId ? livePaneMap.get(paneId) : undefined;
+    const tab = entry?.tab ?? (isPinned ? undefined : collaborationTab);
+    const pane = entry?.pane;
+    const backendId = pane ? (backendIds[pane.id] ?? null) : null;
+    const local = pane ? isLocalShell(pane.server) : false;
+    return { tab, pane, backendId, local, pinned: isPinned };
+  };
+  const renderPinButton = (view: PanelId, pinned: boolean, paneId: string | undefined) =>
+    isPinnableView(view) ? (
+      <PanelPinButton
+        pinned={pinned}
+        disabled={!paneId}
+        onToggle={() => togglePinView(view, paneId)}
+      />
+    ) : undefined;
+  const teamTarget = resolveViewTarget("team");
+  const collabTarget = resolveViewTarget("collaboration");
+  const monitorTarget = resolveViewTarget("monitor");
   const activeCollaboration=useActiveCollaboration(collaborationProfiles,collaborationPane,backendIds[collaborationPane?.id??""],paneCwds[collaborationPane?.id??""],teamPluginEnabled);
+  const pinnedTeamCollaboration = useActiveCollaboration(
+    collaborationProfiles,
+    teamTarget.pane,
+    teamTarget.backendId,
+    teamTarget.pane ? paneCwds[teamTarget.pane.id] : undefined,
+    teamPluginEnabled && teamTarget.pinned && teamTarget.pane?.id !== collaborationPane?.id,
+  );
+  const teamCollaboration =
+    teamTarget.pinned && teamTarget.pane?.id !== collaborationPane?.id
+      ? pinnedTeamCollaboration
+      : activeCollaboration;
+  const pinnedCollabCollaboration = useActiveCollaboration(
+    collaborationProfiles,
+    collabTarget.pane,
+    collabTarget.backendId,
+    collabTarget.pane ? paneCwds[collabTarget.pane.id] : undefined,
+    teamPluginEnabled && collabTarget.pinned && collabTarget.pane?.id !== collaborationPane?.id,
+  );
+  const collabViewCollaboration =
+    collabTarget.pinned && collabTarget.pane?.id !== collaborationPane?.id
+      ? pinnedCollabCollaboration
+      : activeCollaboration;
   const lookupSettings = useLookupSettings();
   const [activeTeamLookup, setActiveTeamLookup] = useState<{paneId:string;scope:TeamLookupScope}>();
   const onLookupScopeChange = useCallback((paneId:string,scope?:TeamLookupScope) => {
@@ -567,15 +679,25 @@ export default function App() {
     programSnapshots:tmuxProgramSnapshots, lookupSettings, themeId:settings.themeId,
     animationEnabled:settings.teamAvatarAnimation !== false, avatarTheme:settings.teamAvatarTheme ?? "people", enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible, officeExists:teamPluginEnabled && officeExists, mailDirectoryRef:officeMailDirectory});
   const officeMail = useOfficeMail({profiles:collaborationProfiles,servers,sessions:officeSessions,enabled:teamPluginEnabled && (inlineRoomOpen || officeExists) && officeMainVisible,directory:officeMailDirectory});
-  const activeOfficeProject = officeActiveProject(collaborationPane, teamService);
+  const officeTargetPane =
+    (isViewOpen("team") && teamTarget.pinned && teamTarget.pane) ||
+    (isViewOpen("collaboration") && collabTarget.pinned && collabTarget.pane) ||
+    collaborationPane;
+  const activeOfficeProject = officeActiveProject(officeTargetPane, teamService);
   const officeSnapshot = useMemo(()=>({...officeRoomSnapshot,mail:officeMail,activeProject:activeOfficeProject}),[officeRoomSnapshot,officeMail,activeOfficeProject]);
   useOfficePublisher(officeSnapshot, teamPluginEnabled && officeExists, teamPluginEnabled);
   const statusBoard = teamPluginEnabled ? boardSource(lookupSettings) : undefined;
   const hasTaskboardConfigured = Boolean(statusBoard);
+  const teamLockTargetPaneId =
+    isViewOpen("team") && teamTarget.pinned && teamTarget.pane
+      ? teamTarget.pane.id
+      : isViewOpen("collaboration") && collabTarget.pinned && collabTarget.pane
+        ? collabTarget.pane.id
+        : collaborationPane?.id;
   const paneTaskContext = (pane: SessionInfo) => ({
     source: statusBoard,
     inferred: inferProject(lookupSettings,pane,teamService,
-      activeTeamLookup?.paneId===pane.id && collaborationPane?.id===pane.id && (isViewOpen("team") || isViewOpen("collaboration")) ? activeTeamLookup.scope : undefined),
+      activeTeamLookup?.paneId===pane.id && teamLockTargetPaneId===pane.id && (isViewOpen("team") || isViewOpen("collaboration")) ? activeTeamLookup.scope : undefined),
   });
   // Status bar member: a card opened from it (same overlay as terminal task links) and the member
   // to locate once the team panel is open.
@@ -1251,10 +1373,12 @@ export default function App() {
       );
     }
 
-    const activeTab = railTab;
-    const activePane = activeTab?.panes[activeTab.activePane];
-    const activePaneBackend = activePane ? (backendIds[activePane.id] ?? null) : null;
-    const activeLocal = activePane ? isLocalShell(activePane.server) : false;
+    const target = resolveViewTarget(view);
+    const activeTab = target.tab;
+    const activePane = target.pane;
+    const activePaneBackend = target.backendId;
+    const activeLocal = target.local;
+    const pinButton = renderPinButton(view, target.pinned, activePane?.id);
     const onClose = () => closeViewSide(side);
     const openConnection = () => setServerPickerOpen(true);
     const title = panelDefinition(view)?.label ?? view;
@@ -1290,6 +1414,7 @@ export default function App() {
           }
           onClose={onClose}
           onSelect={selectTask}
+          headerActions={pinButton}
         />
       );
     } else if (view === "adventure") {
@@ -1299,10 +1424,10 @@ export default function App() {
           servers={servers}
           sessions={officeSessions}
           avatarTheme={settings.teamAvatarTheme ?? "people"}
-          onOpen={(member, server) => openTeamMember(member, server, activeTab?.groupId)}
+          onOpen={(member, server) => openTeamMember(member, server, railTab?.groupId)}
           onViewTeam={(project, member) => {
             openView("team");
-            setTeamFocus(previous => ({ paneId: activePane?.id, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
+            setTeamFocus(previous => ({ paneId: teamTarget.pane?.id, project, key: memberKey(member), seq: (previous?.seq ?? 0) + 1 }));
           }}
           onClose={onClose}
         />
@@ -1320,12 +1445,13 @@ export default function App() {
           key={activePane ? `${activePane.id}:${activePaneBackend}` : "global"}
           sessionId={activePaneBackend ?? ""}
           pane={activePane}
-          profile={activeCollaboration}
+          profile={teamCollaboration}
           focusMember={teamFocus && ((activePane && teamFocus.paneId === activePane.id) || (!activePane && !teamFocus.paneId)) ? teamFocus : undefined}
           onFocused={() => setTeamFocus(undefined)}
           taskLookup={activePane ? paneTaskContext(activePane) : { source: statusBoard }}
           onOpenTaskDetail={activeTab ? (project, code) => toggleTaskDetail(activeTab.id, project, code) : undefined}
           onClose={onClose}
+          headerActions={pinButton}
           navigation={{
             server: activePane?.server ?? EMPTY_SERVER,
             servers,
@@ -1336,16 +1462,17 @@ export default function App() {
       );
     } else if (view === "collaboration") {
       content =
-        activeCollaboration?.enabled && activePane && activeTab ? (
+        collabViewCollaboration?.enabled && activePane && activeTab ? (
           <CollaborationPanel
             lookupPaneId={activePane.id}
             onLookupScopeChange={onLookupScopeChange}
-            key={`${activePaneBackend}:${collaborationKey(activePane.server.id, activeCollaboration)}`}
+            key={`${activePaneBackend}:${collaborationKey(activePane.server.id, collabViewCollaboration)}`}
             sessionId={activePaneBackend ?? ""}
-            profile={activeCollaboration}
+            profile={collabViewCollaboration}
             taskLookup={paneTaskContext(activePane)}
             onOpenTaskDetail={(project, code) => toggleTaskDetail(activeTab.id, project, code)}
             onClose={onClose}
+            headerActions={pinButton}
             officeSnapshot={officeSnapshot}
             officeVisible={officeMainVisible}
             onRoomOpenChange={setInlineRoomOpen}
@@ -1367,6 +1494,7 @@ export default function App() {
           sessionId={activePaneBackend ?? ""}
           cwd={activePane ? paneCwds[activePane.id] : undefined}
           onClose={onClose}
+          headerActions={pinButton}
         />
       );
     } else if (view === "sftp") {
@@ -1382,6 +1510,7 @@ export default function App() {
           terminalCwd={paneCwds[activePane.id]}
           onOpenPage={openPage}
           onClose={onClose}
+          headerActions={pinButton}
         />
       );
     } else if (view === "tmux") {
@@ -1396,6 +1525,7 @@ export default function App() {
           reuseTabs={settings.reuseTmuxTabs !== false}
           onReuseTabsChange={(enabled) => updateSettings({ ...settings, reuseTmuxTabs: enabled })}
           onClose={onClose}
+          headerActions={pinButton}
           onAttach={(remote: TmuxSession, forceNew = false) => {
             const existing =
               !forceNew && settings.reuseTmuxTabs !== false
@@ -1425,6 +1555,7 @@ export default function App() {
         <ForwardPanel
           sessionId={activePaneBackend ?? ""}
           onClose={onClose}
+          headerActions={pinButton}
         />
       );
     }
@@ -1434,6 +1565,7 @@ export default function App() {
         kind={view}
         side={side}
         drawer={drawerLayout}
+        notice={pinNotices[view]}
         onSideChange={(next) => movePanelToSide(view, next)}
       >
         {content}
@@ -1628,9 +1760,10 @@ export default function App() {
                 </div>
                 {!local && <MonitorBar
                   backendId={activePaneBackend}
-                  detailsOpen={isViewOpen("monitor") && t.id === activeTabId}
+                  detailsOpen={isViewOpen("monitor") && t.id === monitorTarget.tab?.id}
                   onDetailsToggle={() => toggleView("monitor")}
                   targetId={`monitor-dock-${t.id}-${panelLayout.monitor.side}`}
+                  headerActions={isViewOpen("monitor") && t.id === monitorTarget.tab?.id ? renderPinButton("monitor", monitorTarget.pinned, monitorTarget.pane?.id) : undefined}
                   center={t.id === activeTabId && teamPluginEnabled && (serviceTeamsEnabled || hasTaskboardConfigured) ? <PaneMemberStatus
                     pane={t.panes[t.activePane]}
                     profile={collaboration}

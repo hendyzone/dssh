@@ -1468,3 +1468,56 @@ input[type="range"] {
 .sync-pairing-dialog textarea {
   width: 100%;
 }
+
+.panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.panel-pin-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  height: 26px !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+}
+
+.panel-pin-btn.is-pinned {
+  width: auto !important;
+  min-width: auto !important;
+  padding: 0 7px !important;
+  background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-panel)) !important;
+  border: 1px solid var(--ui-accent) !important;
+  color: var(--ui-accent) !important;
+  font-weight: 600 !important;
+}
+
+.panel-pin-btn.is-pinned:hover {
+  background: color-mix(in srgb, var(--ui-accent) 26%, var(--ui-panel)) !important;
+}
+
+.panel-pin-label {
+  white-space: nowrap;
+}
+
+.panel-pin-notice {
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ui-fg);
+  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-panel));
+  border-bottom: 1px solid var(--ui-border);
+  flex-shrink: 0;
+}
+
+.sftp-sync-cwd-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-panel)) !important;
+  border: 1px solid var(--ui-accent) !important;
+  color: var(--ui-accent) !important;
+  font-weight: 600;
+}

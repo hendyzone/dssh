@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
+import { collectSyncUi, restoreSyncUi, SFTP_SYNC_CWD_EVENT, SFTP_SYNC_CWD_KEY } from "../src/lib/syncUi";
 
 const LEGACY_PANEL_SIDE = ["dssh", "panel-side"].join(".");
-import { collectSyncUi, restoreSyncUi } from "../src/lib/syncUi";
 import { SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "../src/lib/sideViews";
 import { PROJECT_ALIAS_EVENT, PROJECT_ALIAS_KEY } from "../src/lib/projectAlias";
 import { defaultLookupSettings, loadLookupSettings, TASK_LOOKUP_KEY, TASK_LOOKUP_EVENT } from "../src/lib/taskLookup";
@@ -109,6 +109,21 @@ it("includes side views state in sync backup and notifies mounted consumers on r
   expect(localStorage.getItem(SIDE_VIEWS_KEY)).toBe(saved);
   expect(listener).toHaveBeenCalledOnce();
   window.removeEventListener(SIDE_VIEWS_EVENT, listener);
+});
+
+it("includes SFTP sync-cwd preference in sync backup (default false) and notifies on restore", () => {
+  localStorage.removeItem(SFTP_SYNC_CWD_KEY);
+  expect(collectSyncUi()[SFTP_SYNC_CWD_KEY]).toBe("false");
+  localStorage.setItem(SFTP_SYNC_CWD_KEY, "true");
+  const backup = collectSyncUi();
+  expect(backup[SFTP_SYNC_CWD_KEY]).toBe("true");
+  localStorage.removeItem(SFTP_SYNC_CWD_KEY);
+  const listener = vi.fn();
+  window.addEventListener(SFTP_SYNC_CWD_EVENT, listener);
+  restoreSyncUi(backup);
+  expect(localStorage.getItem(SFTP_SYNC_CWD_KEY)).toBe("true");
+  expect(listener).toHaveBeenCalledOnce();
+  window.removeEventListener(SFTP_SYNC_CWD_EVENT, listener);
 });
 
 it("includes project aliases in the UI sync table and notifies mounted consumers on restore", () => {

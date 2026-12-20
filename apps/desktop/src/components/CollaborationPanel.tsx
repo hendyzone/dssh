@@ -1,5 +1,5 @@
 import {teamLookupScope, type TeamLookupScope} from "../lib/taskLookup";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { collaborationRequest, type CollaborationProfile, type CollaborationRequest } from "../lib/collaboration";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -16,7 +16,7 @@ const rows = (value:unknown):Row[] => Array.isArray(value) ? value.filter((v):v 
 const text = (value:unknown) => value == null ? "" : String(value);
 const kinds:Record<string,string>={request:"请求协助",ack:"已收到",progress:"进度",blocked:"阻塞",handoff:"交接",result:"结果",question:"提问",answer:"回答"};
 
-export default function CollaborationPanel({sessionId,profile,lookupPaneId,onLookupScopeChange,onClose,teamNavigation,taskLookup,onOpenTaskDetail,officeSnapshot,officeVisible=true,onPopOut,onRoomOpenChange}:{lookupPaneId?:string;onLookupScopeChange?:(paneId:string,scope?:TeamLookupScope)=>void;sessionId:string;profile:CollaborationProfile;onClose:()=>void;teamNavigation?:TeamNavigation;taskLookup?:{source?:BoardSource;inferred?:{project:string;reason:ProjectReason}};onOpenTaskDetail?:(project:string,code:string)=>void;officeSnapshot?:OfficeSnapshot;officeVisible?:boolean;onPopOut?:()=>Promise<void>;onRoomOpenChange?:(open:boolean)=>void}){
+export default function CollaborationPanel({sessionId,profile,lookupPaneId,onLookupScopeChange,onClose,teamNavigation,taskLookup,onOpenTaskDetail,officeSnapshot,officeVisible=true,onPopOut,onRoomOpenChange,headerActions}:{lookupPaneId?:string;onLookupScopeChange?:(paneId:string,scope?:TeamLookupScope)=>void;sessionId:string;profile:CollaborationProfile;onClose:()=>void;teamNavigation?:TeamNavigation;taskLookup?:{source?:BoardSource;inferred?:{project:string;reason:ProjectReason}};onOpenTaskDetail?:(project:string,code:string)=>void;officeSnapshot?:OfficeSnapshot;officeVisible?:boolean;onPopOut?:()=>Promise<void>;onRoomOpenChange?:(open:boolean)=>void;headerActions?:ReactNode}){
   const lookupScope=teamLookupScope("",profile.project,teamNavigation?.server,profile);
   useEffect(()=>{if(!lookupPaneId)return;onLookupScopeChange?.(lookupPaneId,lookupScope);return()=>onLookupScopeChange?.(lookupPaneId,undefined);},[lookupPaneId,lookupScope?.key,onLookupScopeChange]);
   const [context,setContext]=useState<Row|null>(null);
@@ -79,7 +79,7 @@ export default function CollaborationPanel({sessionId,profile,lookupPaneId,onLoo
   const tasks=rows(context?.tasks).filter(t=>!task.trim() || text(t.code).toLowerCase()===task.trim().toLowerCase());
   const checkpoints=rows(context?.checkpoints).filter(cp=>!task||cp.task_code===task);
   return <aside className="workspace-panel collaboration-panel">
-    <header data-panel-drag-handle tabIndex={0}><strong>Agent 协作 · {profile.project}</strong><Button variant="ghost" size="icon-sm" aria-label="关闭 Agent 协作" onClick={onClose}><IconClose/></Button></header>
+    <header data-panel-drag-handle tabIndex={0}><strong>Agent 协作 · {profile.project}</strong><span className="panel-header-actions">{headerActions}<Button variant="ghost" size="icon-sm" aria-label="关闭 Agent 协作" onClick={onClose}><IconClose/></Button></span></header>
     <div className="collaboration-content">
       <p>{profile.tmuxName || profile.tmuxId} · {profile.workdir}</p>
       {taskLookup && lookupScope && onOpenTaskDetail && <details className="task-lookup-details"><summary>查任务（编号 → 状态卡片）</summary><TaskLookup source={taskLookup.source} inferred={taskLookup.inferred} teamScope={lookupScope} onOpenTaskDetail={onOpenTaskDetail}/></details>}

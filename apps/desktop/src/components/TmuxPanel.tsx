@@ -11,7 +11,7 @@ import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { PositionedMenu, MenuItem } from "./ui/positioned-menu";
 import { IconClose } from "./Icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import type { TmuxSession, TmuxSnapshot } from "../lib/tmux";
@@ -28,6 +28,7 @@ export default function TmuxPanel({
   reuseTabs = true,
   teamGrouping = true,
   onReuseTabsChange,
+  headerActions,
 }: {
   sessionId: string;
   mobile?: boolean;
@@ -37,6 +38,7 @@ export default function TmuxPanel({
   onReuseTabsChange?: (enabled: boolean) => void;
   onClose: () => void;
   attachedId?: string;
+  headerActions?: ReactNode;
 }) {
   const [snapshot, setSnapshot] = useState<TmuxSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState(attachedId ?? "");
@@ -312,15 +314,18 @@ export default function TmuxPanel({
       >
         <strong>tmux</strong>
         <span>{snapshot?.version ?? "会话管理"}</span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          className="close-icon-btn"
-          aria-label="关闭 tmux 面板"
-        >
-          <IconClose size={14} />
-        </Button>
+        <span className="panel-header-actions">
+          {headerActions}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClose}
+            className="close-icon-btn"
+            aria-label="关闭 tmux 面板"
+          >
+            <IconClose size={14} />
+          </Button>
+        </span>
       </header>
       <div className="tmux-tools">
         <Button

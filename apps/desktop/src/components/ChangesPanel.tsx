@@ -1,6 +1,6 @@
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IconClose } from "./Icons";
 interface Change {
@@ -18,10 +18,12 @@ export default function ChangesPanel({
   sessionId,
   cwd,
   onClose,
+  headerActions,
 }: {
   sessionId: string;
   cwd?: string;
   onClose: () => void;
+  headerActions?: ReactNode;
 }) {
   const [path, setPath] = useState(cwd ?? "");
   const [result, setResult] = useState<Changes | null>(null);
@@ -102,9 +104,12 @@ export default function ChangesPanel({
     <aside className="workspace-panel changes-panel">
       <header data-panel-drag-handle tabIndex={0}>
         <strong>代码修改</strong>
-        <Button variant="ghost" size="icon-sm" title="关闭" onClick={onClose}>
-          <IconClose />
-        </Button>
+        <span className="panel-header-actions">
+          {headerActions}
+          <Button variant="ghost" size="icon-sm" title="关闭" onClick={onClose}>
+            <IconClose />
+          </Button>
+        </span>
       </header>
       <form
         className="workspace-actions"
