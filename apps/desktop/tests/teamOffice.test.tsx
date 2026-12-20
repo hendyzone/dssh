@@ -6,6 +6,7 @@ import {collaborationKey,emptyProfile} from "../src/lib/collaboration";
 import {parseAgentSessions,briefKey} from "../src/lib/agentSessions";
 import type {TeamMember} from "../src/lib/teamMembers";
 import type {ServerEntry} from "../src/types";
+import {PROJECT_ALIAS_KEY} from "../src/lib/projectAlias";
 const server:ServerEntry & {password:string}={id:"saved",name:"Demo",host:"example.test",port:22,username:"dev",authMethod:"password",password:"DO_NOT_PUBLISH"};
 const profile={...emptyProfile(),enabled:true,membersEnabled:true,project:"alpha",workdir:"/private/worktree",tmuxId:"$1",tmuxCreated:100,tmuxName:"lead",tokenFile:"/private/token",mailctlPath:"/private/mailctl.py"};
 const member:TeamMember={project:"alpha",email:"worker@example.test",role:"Worker",host:server.host,port:22,username:"dev",workdir:"/repo",tmux:{id:"$2",created:123,name:"worker"},currentTask:"manual task\nsecond line"};
@@ -151,4 +152,14 @@ it("places front-desk after Lead without doing cards and labels it 前台 · 在
  expect(deskArticle.querySelector(".office-station-paper")).toBeNull();
  const offArticle=view.container.querySelector('[aria-label="工位 alpha-desk-off"]')!;
  expect(offArticle.querySelector(".office-member-status")?.textContent).toBe("前台 · 离线");
+});
+
+it("shows the project alias on the office sign with the original slug in small text",()=>{
+ const value=room();value.projects[0].name="alpha";
+ localStorage.setItem(PROJECT_ALIAS_KEY,JSON.stringify({alpha:"阿尔法"}));
+ render(<TeamOffice snapshot={value}/>);
+ const region=screen.getByRole("region",{name:"项目 阿尔法"});
+ const sign=within(region).getByRole("button",{name:"折叠项目 阿尔法"});
+ expect(sign.textContent).toContain("阿尔法");
+ expect(within(sign).getByText("alpha",{selector:"small"})).toBeTruthy();
 });
