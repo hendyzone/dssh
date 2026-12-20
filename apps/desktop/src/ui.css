@@ -522,6 +522,14 @@ textarea,
   color: var(--ui-fg);
   background: var(--color-accent);
 }
+.workspace-tab-divider {
+  width: 1px;
+  height: 18px;
+  align-self: center;
+  margin: 0 4px;
+  flex-shrink: 0;
+  background: var(--color-border);
+}
 
 .sidebar-brand-label {
   display: flex;

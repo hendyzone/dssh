@@ -52,6 +52,7 @@ import { boardSource, inferProject, useLookupSettings, type TeamLookupScope } fr
 import { connectedMemberTab, memberKey, type TeamMember } from "./lib/teamMembers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWindowClose } from "./lib/useWindowClose";
+import { useDrawerLayout } from "./lib/useDrawerLayout";
 import { loadWorkspace, saveWorkspace } from "./lib/workspaceRestore";
 import { confirmAction } from "./lib/confirm";
 import { preventBrowserContextMenu } from "./lib/contextMenu";
@@ -186,6 +187,13 @@ export default function App() {
   const [sideViews, setSideViews] = useState<SideViewsState>(() =>
     loadSideViews(panelLayout, availablePanels),
   );
+  const shellRef = useRef<HTMLDivElement>(null);
+  const drawers = useDrawerLayout(
+    shellRef,
+    sideViews.left !== null,
+    sideViews.right !== null,
+  );
+  const hasDrawer = drawers.left || drawers.right;
   const applySideViews = useCallback(
     (updater: (prev: SideViewsState) => SideViewsState) => {
       setSideViews((prev) => {
@@ -196,6 +204,13 @@ export default function App() {
     },
     [],
   );
+  const closeDrawers = () =>
+    applySideViews((prev) => {
+      let next = prev;
+      if (drawers.left) next = closeSide(next, "left");
+      if (drawers.right) next = closeSide(next, "right");
+      return next;
+    });
   useEffect(() => {
     applySideViews((prev) => reconcileSideViews(prev, panelLayout, availablePanels));
   }, [panelLayout, availablePanels, applySideViews]);
@@ -1003,6 +1018,10 @@ export default function App() {
           event.preventDefault();
           event.stopPropagation();
           setServerPickerOpen(false);
+        } else if (drawers.left || drawers.right) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeDrawers();
         }
         return;
       }
@@ -1058,6 +1077,9 @@ export default function App() {
     panelLayout,
     railAvailableSet,
     applySideViews,
+    drawers.left,
+    drawers.right,
+    closeDrawers,
   ]);
 
   // ---- 服务器条目 ----
@@ -1342,9 +1364,13 @@ export default function App() {
   const renderSideView = (side: PanelSide) => {
     const view = side === "left" ? sideViews.left : sideViews.right;
     if (!view) return null;
+    const sideDrawer = side === "left" ? drawers.left : drawers.right;
     if (view === "connections") {
       return (
-        <div className={`connections-dock connections-dock-${side}`}>
+        <div
+          className={`connections-dock connections-dock-${side}${sideDrawer ? " is-drawer" : ""}`}
+          data-drawer={String(sideDrawer)}
+        >
           <Sidebar
             recentIds={recentIds}
             key={sidebarRevision}
@@ -1552,6 +1578,7 @@ export default function App() {
       <PanelDock
         kind={view}
         side={side}
+        drawer={sideDrawer}
         notice={pinNotices[view]}
         onSideChange={(next) => movePanelToSide(view, next)}
       >
@@ -1571,8 +1598,20 @@ export default function App() {
         </div>
       )}
       {rail("left")}
+      <div
+        className="workspace-shell"
+        ref={shellRef}
+        data-layout={hasDrawer ? "drawer" : "docked"}
+      >
       {renderSideView("left")}
-      <main className="main-area">
+      <main
+        className="main-area"
+        onClick={(event) => {
+          if (!(drawers.left || drawers.right)) return;
+          const target = event.target as Element | null;
+          if (target?.closest(".session-content, .welcome")) closeDrawers();
+        }}
+      >
         {taskStates.some((task) => task.unread) && (
           <div className="task-reminder" role="status">
             {taskStates
@@ -1612,6 +1651,35 @@ export default function App() {
             onNewTab={() => setServerPickerOpen(true)}
             onMove={moveToGroup}
           />
+          {activeTabId && tabs.some(tab => tab.id === activeTabId) && (
+            <>
+              <div
+                className="workspace-tab-actions"
+                role="toolbar"
+                aria-label="终端布局"
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="左右分屏"
+                  aria-label="左右分屏"
+                  onClick={() => splitTab(activeTabId, "row")}
+                >
+                  <IconSplitH />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="上下分屏"
+                  aria-label="上下分屏"
+                  onClick={() => splitTab(activeTabId, "column")}
+                >
+                  <IconSplitV />
+                </Button>
+              </div>
+              <span className="workspace-tab-divider" aria-hidden="true" />
+            </>
+          )}
           <Button variant="ghost" size="icon-sm" className="file-bookmarks-entry" aria-label="文件书签"
             aria-expanded={bookmarksOpen} title="文件书签" onClick={() => { setBookmarkError(""); setBookmarksOpen(open => !open); }}>
             <span aria-hidden="true">{bookmarks.length ? "★" : "☆"}</span>
@@ -1620,32 +1688,6 @@ export default function App() {
             onOpen={openBookmark}
             onRemove={bookmark => updateBookmarks(removeBookmark(bookmarks, bookmark.id))}
             onClose={() => setBookmarksOpen(false)}/>}
-          {activeTabId && tabs.some(tab => tab.id === activeTabId) && (
-            <div
-              className="workspace-tab-actions"
-              role="toolbar"
-              aria-label="终端布局"
-            >
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="左右分屏"
-                aria-label="左右分屏"
-                onClick={() => splitTab(activeTabId, "row")}
-              >
-                <IconSplitH />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="上下分屏"
-                aria-label="上下分屏"
-                onClick={() => splitTab(activeTabId, "column")}
-              >
-                <IconSplitV />
-              </Button>
-            </div>
-          )}
         </div>
         {detached.error && <p role="alert">独立窗口：{detached.error}</p>}
         {webPages.filter(p=>!hiddenTab(detached.entries,p.id)).map(page => detached.returnedPreviews[page.id]
@@ -1754,6 +1796,7 @@ export default function App() {
         )}
       </main>
       {renderSideView("right")}
+      </div>
       {rail("right")}
       {pageMenu && (() => {
         const page = webPages.find(item => item.id === pageMenu.pageId);

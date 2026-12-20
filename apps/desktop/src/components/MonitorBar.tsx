@@ -181,8 +181,8 @@ function MonitorSession({
           size="icon-sm"
           className="monitor-toggle on"
           onClick={onStop}
-          title="停止监控"
-          aria-label="停止监控"
+          title="停止采集监控数据（面板保留）"
+          aria-label="停止采集"
         >
           <IconMonitor size={13} />
         </Button>

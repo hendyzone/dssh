@@ -400,6 +400,170 @@ it("keeps a single settings button reachable in the left rail when left is colla
   view.unmount();
 });
 
+function fakeResizeObserver() {
+  const observers: { trigger: () => void; active: boolean }[] = [];
+  const Original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    private entry: { trigger: () => void; active: boolean };
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = {
+        trigger: () => callback([], this as unknown as ResizeObserver),
+        active: true,
+      };
+      observers.push(this.entry);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {
+      this.entry.active = false;
+    }
+  } as unknown as typeof ResizeObserver;
+  return {
+    trigger: () =>
+      act(() =>
+        observers.filter((entry) => entry.active).forEach((entry) => entry.trigger()),
+      ),
+    restore: () => {
+      globalThis.ResizeObserver = Original;
+    },
+  };
+}
+
+function mockShellWidth(shell: HTMLElement, width: number) {
+  vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+    width, height: 700, top: 0, left: 0, right: width, bottom: 700, x: 0, y: 0, toJSON: () => ({}),
+  } as DOMRect);
+}
+
+it("makes only the right panel a drawer at 1000px with both sides open and keeps the left docked", async () => {
+  const observer = fakeResizeObserver();
+  try {
+    const view = render(<App />);
+    await act(async () => {});
+    fireEvent.doubleClick(screen.getByText("测试服务器"));
+    await act(async () => {});
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    const shell = view.container.querySelector(".workspace-shell") as HTMLElement;
+    mockShellWidth(shell, 1000);
+    observer.trigger();
+
+    const leftDock = () => view.container.querySelector(".connections-dock") as HTMLElement;
+    const rightDock = () => view.container.querySelector('[aria-label="tasks 停靠面板"]') as HTMLElement;
+    // main = 1000 - 264 - 390 = 346 < 640 -> right drawer; without right, 1000 - 264 = 736 -> left docked.
+    expect(shell.getAttribute("data-layout")).toBe("drawer");
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+    expect(rightDock().className).toContain("panel-dock-drawer");
+    expect(leftDock().getAttribute("data-drawer")).toBe("false");
+    expect(leftDock().className).not.toContain("is-drawer");
+
+    // A second measurement at the same width is stable (no threshold oscillation).
+    observer.trigger();
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+    expect(leftDock().getAttribute("data-drawer")).toBe("false");
+
+    // Outside click in the terminal area dismisses only the drawer side; the docked left stays open.
+    fireEvent.click(view.container.querySelector(".session-content")!);
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeNull();
+    expect(view.container.querySelector(".connections-dock")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(SIDE_VIEWS_KEY)!)).toMatchObject({ left: "connections", right: null });
+
+    // Escape behaves the same way: only the drawer side collapses.
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeNull();
+    expect(view.container.querySelector(".connections-dock")).toBeTruthy();
+    view.unmount();
+  } finally {
+    observer.restore();
+  }
+});
+
+it("makes both sides drawers at 700px with both open and restores docking when widened", async () => {
+  const observer = fakeResizeObserver();
+  try {
+    const view = render(<App />);
+    await act(async () => {});
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    const shell = view.container.querySelector(".workspace-shell") as HTMLElement;
+    const leftDock = () => view.container.querySelector(".connections-dock") as HTMLElement;
+    const rightDock = () => view.container.querySelector('[aria-label="tasks 停靠面板"]') as HTMLElement;
+
+    mockShellWidth(shell, 700);
+    observer.trigger();
+    // main = 700 - 264 - 390 = 46 < 640 -> right drawer; without right, 700 - 264 = 436 < 640 -> left drawer too.
+    expect(leftDock().getAttribute("data-drawer")).toBe("true");
+    expect(leftDock().className).toContain("is-drawer");
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+    observer.trigger();
+    expect(leftDock().getAttribute("data-drawer")).toBe("true");
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+
+    mockShellWidth(shell, 1000);
+    observer.trigger();
+    expect(leftDock().getAttribute("data-drawer")).toBe("false");
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+
+    mockShellWidth(shell, 1300);
+    observer.trigger();
+    // main = 1300 - 264 - 390 = 646 >= 640 -> both restore to side-by-side docking.
+    expect(leftDock().getAttribute("data-drawer")).toBe("false");
+    expect(rightDock().getAttribute("data-drawer")).toBe("false");
+    expect(shell.getAttribute("data-layout")).toBe("docked");
+    view.unmount();
+  } finally {
+    observer.restore();
+  }
+});
+
+it("does not use a drawer when only the right side is open at 900px with a 260px panel", async () => {
+  localStorage.setItem("dssh.panel-width.tasks", "260");
+  const observer = fakeResizeObserver();
+  try {
+    const view = render(<App />);
+    await act(async () => {});
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(view.container.querySelector(".connections-dock")).toBeNull();
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    const shell = view.container.querySelector(".workspace-shell") as HTMLElement;
+    const rightDock = () => view.container.querySelector('[aria-label="tasks 停靠面板"]') as HTMLElement;
+
+    mockShellWidth(shell, 900);
+    observer.trigger();
+    // main = 900 - 260 = 640 -> not below threshold, stays docked.
+    expect(rightDock().getAttribute("data-drawer")).toBe("false");
+    expect(shell.getAttribute("data-layout")).toBe("docked");
+    observer.trigger();
+    expect(rightDock().getAttribute("data-drawer")).toBe("false");
+
+    mockShellWidth(shell, 899);
+    observer.trigger();
+    // main = 899 - 260 = 639 < 640 -> drawer.
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+    view.unmount();
+  } finally {
+    observer.restore();
+  }
+});
+
+it("creates no drawers when both sides are closed at 500px", async () => {
+  const observer = fakeResizeObserver();
+  try {
+    const view = render(<App />);
+    await act(async () => {});
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    const shell = view.container.querySelector(".workspace-shell") as HTMLElement;
+    mockShellWidth(shell, 500);
+    observer.trigger();
+    expect(view.container.querySelector(".connections-dock")).toBeNull();
+    expect(view.container.querySelector(".panel-dock")).toBeNull();
+    expect(shell.getAttribute("data-layout")).toBe("docked");
+    view.unmount();
+  } finally {
+    observer.restore();
+  }
+});
+
 it("resolves pinned side views per view and prunes closed sessions", () => {
   expect(isPinnableView("sftp")).toBe(true);
   expect(isPinnableView("tmux")).toBe(true);
