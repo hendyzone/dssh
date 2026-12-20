@@ -3,12 +3,13 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import PanelDock from "../src/components/PanelDock";
 
+const LEGACY_PANEL_SIDE = ["dssh", "panel-side"].join(".");
+
 it.each(["left", "right"])(
   "resizes the %s dock in the correct direction and remembers its width",
   (side) => {
-    localStorage.setItem("dssh.panel-side.sftp", side);
     const view = render(
-      <PanelDock kind="sftp">
+      <PanelDock kind="sftp" side={side}>
         <aside>files</aside>
       </PanelDock>,
     );
@@ -31,7 +32,7 @@ it.each(["left", "right"])(
     expect(localStorage.getItem("dssh.panel-width.sftp")).toBe("490");
     view.unmount();
     render(
-      <PanelDock kind="sftp">
+      <PanelDock kind="sftp" side={side}>
         <aside>files</aside>
       </PanelDock>,
     );
@@ -79,6 +80,7 @@ it("docks after a pointer drop and cancels a drag on Escape", () => {
   expect(screen.getByText("松开固定到左侧")).toBeTruthy();
   pointer(dock, "pointerup", 100);
   expect(dock.className).toContain("panel-dock-left");
+  expect(Object.keys(localStorage).filter((key) => key.startsWith(`${LEGACY_PANEL_SIDE}.`))).toEqual([]);
   pointer(screen.getByText("drag title"), "pointerdown", 100);
   pointer(dock, "pointermove", 900);
   fireEvent.keyDown(window, { key: "Escape" });
@@ -87,9 +89,10 @@ it("docks after a pointer drop and cancels a drag on Escape", () => {
   expect(screen.queryByText("松开固定到右侧")).toBeNull();
 });
 
-it("remembers position per tool without remounting its live content", () => {
+it("moves position without remounting live content and never writes legacy side keys", () => {
   const mount = vi.fn();
   const unmount = vi.fn();
+  const onSideChange = vi.fn();
   function Content() {
     useEffect(() => {
       mount();
@@ -104,7 +107,7 @@ it("remembers position per tool without remounting its live content", () => {
     );
   }
   const view = render(
-    <PanelDock kind="tmux">
+    <PanelDock kind="tmux" side="right" onSideChange={onSideChange}>
       <Content />
     </PanelDock>,
   );
@@ -112,27 +115,33 @@ it("remembers position per tool without remounting its live content", () => {
     key: "ArrowLeft",
     altKey: true,
   });
-  expect(screen.getByLabelText("tmux 停靠面板").className).toContain(
-    "panel-dock-left",
-  );
+  expect(onSideChange).toHaveBeenCalledWith("left");
   expect(mount).toHaveBeenCalledTimes(1);
   expect(unmount).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).filter((key) => key.startsWith(`${LEGACY_PANEL_SIDE}.`))).toEqual([]);
   view.unmount();
-  const next = render(
-    <PanelDock kind="tmux">
-      <span />
-    </PanelDock>,
-  );
-  expect(screen.getByLabelText("tmux 停靠面板").className).toContain(
-    "panel-dock-left",
-  );
-  next.unmount();
   render(
-    <PanelDock kind="sftp">
+    <PanelDock kind="sftp" side="right">
       <span />
     </PanelDock>,
   );
   expect(screen.getByLabelText("sftp 停靠面板").className).toContain(
     "panel-dock-right",
   );
+});
+
+it("exposes a drawer marker when rendered in drawer mode", () => {
+  render(
+    <PanelDock kind="tmux" side="right" drawer>
+      <span />
+    </PanelDock>,
+  );
+  const dock = screen.getByLabelText("tmux 停靠面板");
+  expect(dock.className).toContain("panel-dock-drawer");
+  expect(dock.getAttribute("data-drawer")).toBe("true");
+});
+
+it("no longer ships the unused ToolRail component", async () => {
+  const { existsSync } = await import("node:fs");
+  expect(existsSync(new URL("../src/components/ToolRail.tsx", import.meta.url))).toBe(false);
 });

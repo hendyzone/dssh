@@ -47,6 +47,7 @@ import { boardSource, inferProject, useLookupSettings, type TeamLookupScope } fr
 import { connectedMemberTab, memberKey, type TeamMember } from "./lib/teamMembers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWindowClose } from "./lib/useWindowClose";
+import { useDrawerLayout } from "./lib/useDrawerLayout";
 import { loadWorkspace, saveWorkspace } from "./lib/workspaceRestore";
 import { confirmAction } from "./lib/confirm";
 import { preventBrowserContextMenu } from "./lib/contextMenu";
@@ -178,6 +179,8 @@ export default function App() {
   };
   // Left and right rails share one layout: side, order and visibility per panel.
   const panelLayout = useMemo(() => settingsLayout(settings), [settings.panelLayout]);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const drawerLayout = useDrawerLayout(shellRef);
   const [sideViews, setSideViews] = useState<SideViewsState>(() =>
     loadSideViews(panelLayout, availablePanels),
   );
@@ -881,6 +884,10 @@ export default function App() {
           event.preventDefault();
           event.stopPropagation();
           setServerPickerOpen(false);
+        } else if (drawerLayout && (sideViews.left || sideViews.right)) {
+          event.preventDefault();
+          event.stopPropagation();
+          applySideViews((prev) => closeSide(closeSide(prev, "left"), "right"));
         }
         return;
       }
@@ -936,6 +943,8 @@ export default function App() {
     panelLayout,
     railAvailableSet,
     applySideViews,
+    drawerLayout,
+    sideViews,
   ]);
 
   // ---- 服务器条目 ----
@@ -1222,7 +1231,10 @@ export default function App() {
     if (!view) return null;
     if (view === "connections") {
       return (
-        <div className={`connections-dock connections-dock-${side}`}>
+        <div
+          className={`connections-dock connections-dock-${side}${drawerLayout ? " is-drawer" : ""}`}
+          data-drawer={String(drawerLayout)}
+        >
           <Sidebar
             recentIds={recentIds}
             key={sidebarRevision}
@@ -1421,6 +1433,7 @@ export default function App() {
       <PanelDock
         kind={view}
         side={side}
+        drawer={drawerLayout}
         onSideChange={(next) => movePanelToSide(view, next)}
       >
         {content}
@@ -1439,8 +1452,19 @@ export default function App() {
         </div>
       )}
       {rail("left")}
+      <div
+        className="workspace-shell"
+        ref={shellRef}
+        data-layout={drawerLayout ? "drawer" : "docked"}
+      >
       {renderSideView("left")}
-      <main className="main-area">
+      <main
+        className="main-area"
+        onClick={() => {
+          if (drawerLayout)
+            applySideViews((prev) => closeSide(closeSide(prev, "left"), "right"));
+        }}
+      >
         {taskStates.some((task) => task.unread) && (
           <div className="task-reminder" role="status">
             {taskStates
@@ -1480,6 +1504,35 @@ export default function App() {
             onNewTab={() => setServerPickerOpen(true)}
             onMove={moveToGroup}
           />
+          {activeTabId && tabs.some(tab => tab.id === activeTabId) && (
+            <>
+              <div
+                className="workspace-tab-actions"
+                role="toolbar"
+                aria-label="终端布局"
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="左右分屏"
+                  aria-label="左右分屏"
+                  onClick={() => splitTab(activeTabId, "row")}
+                >
+                  <IconSplitH />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="上下分屏"
+                  aria-label="上下分屏"
+                  onClick={() => splitTab(activeTabId, "column")}
+                >
+                  <IconSplitV />
+                </Button>
+              </div>
+              <span className="workspace-tab-divider" aria-hidden="true" />
+            </>
+          )}
           <Button variant="ghost" size="icon-sm" className="file-bookmarks-entry" aria-label="文件书签"
             aria-expanded={bookmarksOpen} title="文件书签" onClick={() => { setBookmarkError(""); setBookmarksOpen(open => !open); }}>
             <span aria-hidden="true">{bookmarks.length ? "★" : "☆"}</span>
@@ -1488,32 +1541,6 @@ export default function App() {
             onOpen={openBookmark}
             onRemove={bookmark => updateBookmarks(removeBookmark(bookmarks, bookmark.id))}
             onClose={() => setBookmarksOpen(false)}/>}
-          {activeTabId && tabs.some(tab => tab.id === activeTabId) && (
-            <div
-              className="workspace-tab-actions"
-              role="toolbar"
-              aria-label="终端布局"
-            >
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="左右分屏"
-                aria-label="左右分屏"
-                onClick={() => splitTab(activeTabId, "row")}
-              >
-                <IconSplitH />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="上下分屏"
-                aria-label="上下分屏"
-                onClick={() => splitTab(activeTabId, "column")}
-              >
-                <IconSplitV />
-              </Button>
-            </div>
-          )}
         </div>
         {detached.error && <p role="alert">独立窗口：{detached.error}</p>}
         {webPages.filter(p=>!hiddenTab(detached.entries,p.id)).map(page => detached.returnedPreviews[page.id]
@@ -1621,6 +1648,7 @@ export default function App() {
         )}
       </main>
       {renderSideView("right")}
+      </div>
       {rail("right")}
       {pageMenu && (() => {
         const page = webPages.find(item => item.id === pageMenu.pageId);

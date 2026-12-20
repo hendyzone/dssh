@@ -396,3 +396,101 @@ it("keeps a single settings button reachable in the left rail when left is colla
   expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
   view.unmount();
 });
+
+it("turns side panels into overlay drawers below the workspace threshold and restores docking when wide", async () => {
+  const callbacks: (() => void)[] = [];
+  const OriginalResizeObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {
+      callbacks.push(() => this.callback([], this as unknown as ResizeObserver));
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  try {
+    const view = render(<App />);
+    await act(async () => {});
+    const shell = view.container.querySelector(".workspace-shell") as HTMLElement;
+    expect(shell.getAttribute("data-layout")).toBe("docked");
+    const resize = (width: number) => {
+      vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+        width, height: 700, top: 0, left: 0, right: width, bottom: 700, x: 0, y: 0, toJSON: () => ({}),
+      } as DOMRect);
+      act(() => callbacks.forEach((callback) => callback()));
+    };
+
+    // Open tasks on the right while left connections is still open.
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    const leftDock = () => view.container.querySelector(".connections-dock") as HTMLElement;
+    const rightDock = () => view.container.querySelector('[aria-label="tasks 停靠面板"]') as HTMLElement;
+    expect(leftDock().getAttribute("data-drawer")).toBe("false");
+    expect(rightDock().getAttribute("data-drawer")).toBe("false");
+
+    resize(639);
+    expect(shell.getAttribute("data-layout")).toBe("drawer");
+    expect(leftDock().getAttribute("data-drawer")).toBe("true");
+    expect(leftDock().className).toContain("is-drawer");
+    expect(rightDock().getAttribute("data-drawer")).toBe("true");
+    expect(rightDock().className).toContain("panel-dock-drawer");
+
+    resize(640);
+    expect(shell.getAttribute("data-layout")).toBe("docked");
+    expect(leftDock().getAttribute("data-drawer")).toBe("false");
+    expect(rightDock().getAttribute("data-drawer")).toBe("false");
+
+    resize(600);
+    expect(shell.getAttribute("data-layout")).toBe("drawer");
+    view.unmount();
+  } finally {
+    globalThis.ResizeObserver = OriginalResizeObserver;
+  }
+});
+
+it("dismisses open drawers on outside terminal click or Escape and persists the closed state", async () => {
+  const callbacks: (() => void)[] = [];
+  const OriginalResizeObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {
+      callbacks.push(() => this.callback([], this as unknown as ResizeObserver));
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  try {
+    const view = render(<App />);
+    await act(async () => {});
+    const shell = view.container.querySelector(".workspace-shell") as HTMLElement;
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+      width: 600, height: 700, top: 0, left: 0, right: 600, bottom: 700, x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+    act(() => callbacks.forEach((callback) => callback()));
+    expect(shell.getAttribute("data-layout")).toBe("drawer");
+
+    // Both drawers open; clicking the terminal area outside them collapses both.
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    expect(view.container.querySelector(".connections-dock")).toBeTruthy();
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeTruthy();
+    fireEvent.click(view.container.querySelector(".main-area")!);
+    expect(view.container.querySelector(".connections-dock")).toBeNull();
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(SIDE_VIEWS_KEY)!)).toMatchObject({ left: null, right: null });
+
+    // Escape also closes an open drawer and saves the side-view state.
+    fireEvent.click(view.container.querySelector('.icon-rail-right [data-panel-icon="tasks"]')!);
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(SIDE_VIEWS_KEY)!)).toMatchObject({ left: null, right: null });
+
+    // Rail shortcuts still toggle the same side views in drawer mode.
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true, altKey: true });
+    expect(view.container.querySelector('[aria-label="tasks 停靠面板"]')).toBeTruthy();
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(view.container.querySelector(".connections-dock")).toBeTruthy();
+    view.unmount();
+  } finally {
+    globalThis.ResizeObserver = OriginalResizeObserver;
+  }
+});

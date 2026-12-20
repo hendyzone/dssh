@@ -170,6 +170,6 @@ it("puts the centre slot between the live monitor and 「监控详情」 without
   const children = [...monitor.children];
   const centre = children.findIndex(child => child.classList.contains("monitor-center"));
   expect(children[centre].textContent).toBe("中间");
-  expect(children.findIndex(child => child.getAttribute("aria-label") === "停止监控")).toBeLessThan(centre);
+  expect(children.findIndex(child => child.getAttribute("aria-label") === "停止采集")).toBeLessThan(centre);
   expect(children.findIndex(child => child.textContent?.startsWith("监控详情"))).toBe(centre + 1);
 });

@@ -5,7 +5,6 @@ import TeamMembers from "../src/components/TeamMembers";
 import CollaborationPanel from "../src/components/CollaborationPanel";
 import TeamDynamics from "../src/components/TeamDynamics";
 import TeamPanel from "../src/components/TeamPanel";
-import ToolRail from "../src/components/ToolRail";
 import { teamLeadPrompt } from "../src/lib/teamLeadPrompt";
 import { collaborationKey, emptyProfile, loadCollaboration, saveCollaboration } from "../src/lib/collaboration";
 import { connectedMemberTab, matchingServers, parseMember, type TeamMember } from "../src/lib/teamMembers";

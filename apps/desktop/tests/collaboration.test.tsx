@@ -4,7 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { COLLABORATION_KEY, collaborationKey, collaborationMailHome, collaborationRequest, emptyProfile, loadCollaboration, saveCollaboration, useActiveCollaboration, type CollaborationProfile } from "../src/lib/collaboration";
 import CollaborationPanel from "../src/components/CollaborationPanel";
 import CollaborationSettings from "../src/components/CollaborationSettings";
-import ToolRail from "../src/components/ToolRail";
+import IconRail from "../src/components/IconRail";
+import { panelDefinition } from "../src/lib/sidePanelLayout";
 import type { ServerEntry } from "../src/types";
 
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -27,12 +28,11 @@ describe("optional collaboration",()=>{
       expect(invoke).toHaveBeenCalledTimes(2);
     } finally {view.unmount();vi.useRealTimers();}
   });
-  it("exposes local tmux and enabled collaboration without SSH-only tools",()=>{
-    render(<ToolRail local side="right" active={null} collaborationEnabled onSelect={()=>{}}/>);
+  it("exposes tmux and collaboration entries on the shared right rail",()=>{
+    const items=[panelDefinition("tmux")!, panelDefinition("collaboration")!];
+    render(<IconRail side="right" items={items} active={null} onSelect={()=>{}} onMove={()=>{}}/>);
     expect(screen.getByRole("button",{name:"tmux 会话"})).toBeTruthy();
     expect(screen.getByRole("button",{name:"Agent 协作"})).toBeTruthy();
-    expect(screen.queryByRole("button",{name:"文件 · SFTP"})).toBeNull();
-    expect(screen.queryByRole("button",{name:"端口转发"})).toBeNull();
   });
   it("queries a local project's board and filters task status by code",async()=>{
     vi.mocked(invoke).mockResolvedValue(JSON.stringify({tasks:[
@@ -78,7 +78,7 @@ describe("optional collaboration",()=>{
   });
   it("defaults to off and does not expose a tool or invoke services",async()=>{
     expect(loadCollaboration()).toEqual({});
-    render(<><ToolRail side="right" active={null} onSelect={()=>{}}/><CollaborationPanel sessionId="ssh" profile={emptyProfile()} onClose={()=>{}}/></>);
+    render(<><IconRail side="right" items={[panelDefinition("tmux")!]} active={null} onSelect={()=>{}} onMove={()=>{}}/><CollaborationPanel sessionId="ssh" profile={emptyProfile()} onClose={()=>{}}/></>);
     expect(screen.queryByRole("button",{name:"Agent 协作"})).toBeNull();
     await expect(collaborationRequest("ssh",emptyProfile(),{operation:"context"})).rejects.toThrow("未开启");
     expect(invoke).not.toHaveBeenCalled();

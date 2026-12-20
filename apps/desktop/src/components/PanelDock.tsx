@@ -6,15 +6,16 @@ export default function PanelDock({
   kind,
   children,
   side: controlledSide,
+  drawer = false,
   onSideChange,
 }: {
   kind: string;
   children: ReactNode;
-  /** Controlled by the shared side-panel layout when provided; omitting keeps the legacy per-panel behavior. */
+  /** Controlled by the shared side-panel layout; omitting keeps an in-memory side for standalone use. */
   side?: "left" | "right";
+  drawer?: boolean;
   onSideChange?: (side: "left" | "right") => void;
 }) {
-  const key = `dssh.panel-side.${kind}`;
   const drag = useRef<{
     started: boolean;
     id: number;
@@ -42,40 +43,19 @@ export default function PanelDock({
       window.removeEventListener("blur", cancel);
     };
   }, []);
-  const [localSide, setLocalSide] = useState<"left" | "right">(() => {
-    try {
-      return localStorage.getItem(key) === "left" ? "left" : "right";
-    } catch {
-      return "right";
-    }
-  });
+  const [localSide, setLocalSide] = useState<"left" | "right">("right");
   const side = controlledSide ?? localSide;
-  useEffect(() => {
-    const sync = () => {
-      if (controlledSide) return;
-      try {
-        setLocalSide(localStorage.getItem(key) === "left" ? "left" : "right");
-      } catch {}
-    };
-    window.addEventListener("dssh-panel-position", sync);
-    return () => window.removeEventListener("dssh-panel-position", sync);
-  }, [key]);
   const sizing = usePanelWidth(kind, side);
   const move = (value: "left" | "right") => {
     if (!controlledSide) setLocalSide(value);
-    try {
-      localStorage.setItem(key, value);
-      window.dispatchEvent(new Event("dssh-panel-position"));
-    } catch {
-      /* Keep current position without persistence. */
-    }
     onSideChange?.(value);
   };
   return (
     <section
       ref={sizing.element}
       style={{ width: sizing.width }}
-      className={`panel-dock panel-dock-${side}${sizing.resizing ? " is-resizing" : ""}`}
+      className={`panel-dock panel-dock-${side}${drawer ? " panel-dock-drawer is-drawer" : ""}${sizing.resizing ? " is-resizing" : ""}`}
+      data-drawer={String(drawer)}
       aria-label={`${kind} 停靠面板`}
       onPointerDown={(event) => {
         const target = event.target as Element;

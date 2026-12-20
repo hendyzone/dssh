@@ -14,14 +14,6 @@ const DEFAULTS: Record<string, string> = {
   "dssh.sidebar.width": "264",
   "dssh.sidebar.collapsed-groups": "[]",
   "dssh.sidebar.tree-layout": '{"folders":[],"order":{}}',
-  "dssh.panel-side.tmux": "right",
-  "dssh.panel-side.sftp": "right",
-  "dssh.panel-side.forward": "right",
-  "dssh.panel-side.tasks": "right",
-  "dssh.panel-side.changes": "right",
-  "dssh.panel-side.monitor": "right",
-  "dssh.panel-side.team": "right",
-  "dssh.panel-side.collaboration": "right",
   "dssh.collaboration.v2": "{}",
   "dssh.team-connections.v1": "{}",
 };
@@ -63,7 +55,6 @@ export function restoreSyncUi(values: Record<string, string>): void {
     });
     throw error;
   }
-  window.dispatchEvent(new Event("dssh-panel-position"));
   window.dispatchEvent(new Event("dssh-collaboration-changed"));
   window.dispatchEvent(new Event(SIDE_VIEWS_EVENT));
   if (Object.prototype.hasOwnProperty.call(values, PROJECT_ALIAS_KEY))

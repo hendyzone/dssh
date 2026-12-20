@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, expect, it, vi } from "vitest";
 import { PROJECT_ALIAS_KEY } from "../src/lib/projectAlias";
 import AdventurePanel from "../src/components/AdventurePanel";
-import ToolRail from "../src/components/ToolRail";
+import IconRail from "../src/components/IconRail";
+import { panelDefinition } from "../src/lib/sidePanelLayout";
 import { teamAvatarShirt } from "../src/components/TeamMemberAvatar";
 import type { TeamServiceState, TeamServiceProject } from "../src/lib/teamService";
 import { memberKey, type TeamMember } from "../src/lib/teamMembers";
@@ -90,13 +91,14 @@ it("prefers team snapshot project title over slug in section headings", () => {
   render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
   expect(screen.getByRole("heading", { level: 3, name: "芯流-计算中心" })).toBeTruthy();
 });
-it("registers the Crown entry on the right for SSH and local terminals", () => {
+it("registers the Crown entry on the shared right rail", () => {
   const onSelect=vi.fn();
-  const view=render(<ToolRail side="right" active={null} onSelect={onSelect}/>);
+  const items=[panelDefinition("adventure")!];
+  const view=render(<IconRail side="right" items={items} active={null} onSelect={onSelect} onMove={vi.fn()}/>);
   const button=screen.getByRole("button",{name:"冒险团"});
   expect(button.querySelector(".lucide-crown")).toBeTruthy();
   fireEvent.click(button);expect(onSelect).toHaveBeenCalledWith("adventure");
-  view.rerender(<ToolRail side="right" local active="adventure" onSelect={onSelect}/>);
+  view.rerender(<IconRail side="right" items={items} active="adventure" onSelect={onSelect} onMove={vi.fn()}/>);
   expect(screen.getByRole("button",{name:"冒险团"}).getAttribute("aria-pressed")).toBe("true");
 });
 // dssh/T86: Lead names in the guild carry no machine segment; the click still opens that exact member.

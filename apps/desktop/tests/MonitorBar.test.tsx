@@ -154,3 +154,12 @@ test("disconnected sessions cannot start monitoring", () => {
   render(<MonitorBar backendId={null} />);
   expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("stop button is labeled as stopping collection while keeping the panel", async () => {
+  render(<MonitorBar backendId="a" />);
+  await start();
+  const stop = screen.getByRole("button", { name: "停止采集" });
+  expect(stop.getAttribute("title")).toBe("停止采集监控数据（面板保留）");
+  fireEvent.click(stop);
+  expect(screen.getByRole("button", { name: "开启监控" })).toBeTruthy();
+});

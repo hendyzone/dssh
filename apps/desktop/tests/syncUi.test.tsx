@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+
+const LEGACY_PANEL_SIDE = ["dssh", "panel-side"].join(".");
 import { collectSyncUi, restoreSyncUi } from "../src/lib/syncUi";
 import { SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "../src/lib/sideViews";
 import { PROJECT_ALIAS_EVENT, PROJECT_ALIAS_KEY } from "../src/lib/projectAlias";
@@ -41,9 +43,10 @@ it("omits retired local AI settings and ignores them in older bundles", () => {
 it("exports only the supported UI preferences, never arbitrary local storage", () => {
   localStorage.setItem("unrelated-secret", "synthetic-secret");
   localStorage.setItem("dssh.sync.repository", "example/repo");
-  localStorage.setItem("dssh.panel-side.tmux", "left");
+  localStorage.setItem(`${LEGACY_PANEL_SIDE}.tmux`, "left");
   const prefs = collectSyncUi();
-  expect(prefs["dssh.panel-side.tmux"]).toBe("left");
+  expect(prefs).not.toHaveProperty(`${LEGACY_PANEL_SIDE}.tmux`);
+  expect(Object.keys(prefs).some((key) => key.startsWith(`${LEGACY_PANEL_SIDE}.`))).toBe(false);
   expect(JSON.parse(prefs["dssh.sidebar.tree-layout"])).toEqual({
     folders: [],
     order: {},
@@ -51,16 +54,18 @@ it("exports only the supported UI preferences, never arbitrary local storage", (
   expect(prefs).not.toHaveProperty("unrelated-secret");
   expect(prefs).not.toHaveProperty("dssh.sync.repository");
 });
-it("restores layout preferences and notifies mounted docks", () => {
+it("restores layout preferences, notifies mounted consumers and rejects retired panel-side keys", () => {
   const listener = vi.fn();
-  window.addEventListener("dssh-panel-position", listener);
+  window.addEventListener(SIDE_VIEWS_EVENT, listener);
   restoreSyncUi({
-    "dssh.panel-side.tmux": "left",
+    [SIDE_VIEWS_KEY]: JSON.stringify({ left: null, right: "sftp", lastLeft: "connections", lastRight: "sftp" }),
     "dssh.sidebar.width": "320",
   });
   expect(localStorage.getItem("dssh.sidebar.width")).toBe("320");
   expect(listener).toHaveBeenCalledTimes(1);
-  window.removeEventListener("dssh-panel-position", listener);
+  window.removeEventListener(SIDE_VIEWS_EVENT, listener);
+  expect(() => restoreSyncUi({ [`${LEGACY_PANEL_SIDE}.tmux`]: "left" })).toThrow();
+  expect(localStorage.getItem(`${LEGACY_PANEL_SIDE}.tmux`)).toBeNull();
 });
 it("rejects an unknown backup key before changing local state", () => {
   localStorage.setItem("dssh.sidebar.width", "264");

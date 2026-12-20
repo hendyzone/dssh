@@ -126,6 +126,27 @@ it("opens a web tab, preserves the terminal and switches/closes with tab shortcu
   view.unmount();
 });
 
+it("places the bookmark button at the far right of the tab bar, grouped apart from adjacent split buttons", async () => {
+  localStorage.clear();
+  const view = render(<App />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "打开本地终端" }));
+  const header = view.container.querySelector(".workspace-tab-header") as HTMLElement;
+  const splitH = screen.getByRole("button", { name: "左右分屏" });
+  const splitV = screen.getByRole("button", { name: "上下分屏" });
+  const bookmark = screen.getByRole("button", { name: "文件书签" });
+  expect(splitH.nextElementSibling).toBe(splitV);
+  const actions = splitH.parentElement as HTMLElement;
+  const divider = header.querySelector(".workspace-tab-divider") as HTMLElement;
+  expect(divider).toBeTruthy();
+  expect(actions.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(divider.compareDocumentPosition(bookmark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(bookmark.title).toBe("文件书签");
+  expect(bookmark.getAttribute("aria-label")).toBe("文件书签");
+  expect(header.lastElementChild).toBe(bookmark);
+  view.unmount();
+});
+
 it("opens and splits a local terminal without creating an SSH connection", async () => {
   localStorage.clear();
   const view = render(<App />);
