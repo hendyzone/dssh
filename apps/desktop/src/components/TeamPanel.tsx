@@ -7,8 +7,9 @@ import { Button } from "./ui/button";
 import { IconClose } from "./Icons";
 import "./Collaboration.css";
 import TaskLookup from "./TaskLookup";
+import LeadFocus from "./LeadFocus";
 import type { OfficeSnapshot } from "../lib/teamOffice";
-import { teamLookupScope, type BoardSource, type ProjectReason, type TeamLookupScope } from "../lib/taskLookup";
+import { rosterTaskboardProject, teamLookupScope, type BoardSource, type ProjectReason, type TeamLookupScope } from "../lib/taskLookup";
 import { paneTeamProject } from "../lib/tmuxGroups";
 import { projectDisplayName, useProjectAliases } from "../lib/projectAlias";
 import { restoreTeamWindowOnce } from "../lib/teamWindowSync";
@@ -47,6 +48,9 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
   const active = {...emptyProfile(), ...(profile?.project===project?profile:{}), enabled:true, membersEnabled:true, project:project??""};
   const projectName = project ? projectDisplayName(project, aliases, service) : "";
   const projectAliased = project ? !!aliases[project] : false;
+  const teamSnapshot = project ? service.snapshots[project] : undefined;
+  const focusRootProject = project ? rosterTaskboardProject(project, teamSnapshot?.boardProject) : "";
+  const focusSelf = active.tmuxId ? { ...active, username: navigation.server.username } : undefined;
   return <aside className="workspace-panel collaboration-panel">
     <header data-panel-drag-handle tabIndex={0}><strong>团队{project ? ` · ${projectName}` : ""}{projectAliased && <small title={project}> {project}</small>}</strong><span className="panel-header-actions">{headerActions}<Button variant="ghost" size="icon-sm" aria-label="关闭团队" onClick={onClose}><IconClose/></Button></span></header>
     <div className="collaboration-content">
@@ -58,6 +62,7 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
         <label className="collaboration-field">团队项目<select value={project} onChange={event=>setSelected(old=>({...old,[paneKey]:event.target.value}))}>
           {service.projects.map(name=>{const shown=projectDisplayName(name,aliases,service);return <option key={name} value={name} title={shown!==name?name:undefined}>{shown}</option>;})}
         </select></label>
+        {taskLookup?.source && <LeadFocus source={taskLookup.source} project={focusRootProject} members={teamSnapshot?.members ?? []} self={focusSelf} onOpenTaskDetail={onOpenTaskDetail}/>}
         <TeamMembers key={JSON.stringify([service.url,project])} sessionId={sessionId} profile={active} navigation={navigation} board={taskLookup?.source}
           officeSnapshot={officeSnapshot} officeVisible={officeVisible} onPopOut={onPopOut} onRoomOpenChange={onRoomOpenChange}
           focusMember={focusMember?.project===project ? focusMember : undefined} onFocused={onFocused} onOpenTaskDetail={onOpenTaskDetail} teamWindowHost={teamWindowHost}/>
