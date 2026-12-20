@@ -708,6 +708,80 @@ it.each([false,true])("Adventure opens a Lead through member navigation (already
   if(existing)expect(invoke).toHaveBeenCalledWith("collaboration_worktree",{sessionId:"ssh-lead-pane",target:{id:"$41",created:41}});
 });
 
+it.each([false,true])("Adventure team button opens the team view on its side and targets that project (tabs: %s)", async withTabs => {
+  terminalMock.connected=true;
+  const servers=await loadServers(), server=servers[0];
+  const tmuxFor=(id:string,created:number)=>({id,created,name:`${id}-lead`});
+  const lead=(project:string,tmux:{id:string;created:number;name:string})=>({project,email:`${project}-lead@example.invalid`,role:"Lead",host:server.host,port:server.port,username:server.username,workdir:`/work/${project}`,tmux});
+  const alphaLead=lead("alpha",tmuxFor("$51",51)), betaLead=lead("beta",tmuxFor("$52",52));
+  teamServiceMock.url="https://team.example.invalid/api/v1";teamServiceMock.projects=["alpha","beta"];
+  teamServiceMock.snapshots=Object.fromEntries([["alpha",alphaLead],["beta",betaLead]].map(([project,member])=>[project,{project,seq:1,lseq:1,members:[member],ai:{},live:{},machines:{},offline:false,status:"online",identity:project}])) as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command=>command==="agent_sessions"?{sessions:[]}:[]);
+  if(withTabs) saveWorkspace({tabs:[{id:"start",activePane:0,panes:[{id:"start-pane",server,tmux:alphaLead.tmux}]}],activeTabId:"start",groups:[],cwds:{}});
+  const view=render(<App/>);await act(async()=>{});
+  expect(screen.queryByRole("button",{name:"关闭团队"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"冒险团"}));
+  fireEvent.click(screen.getByRole("button",{name:"查看 beta 团队"}));
+  await waitFor(()=>expect(screen.getByText("团队 · beta")).toBeTruthy());
+  const teamPanel=view.container.querySelector(".panel-dock-right .collaboration-panel");
+  expect(teamPanel).toBeTruthy();
+  expect((within(teamPanel as HTMLElement).getByLabelText("团队项目") as HTMLSelectElement).value).toBe("beta");
+  await waitFor(()=>expect(document.activeElement?.getAttribute("data-member-key")).toBe("beta-lead@example.invalid"));
+  view.unmount();
+});
+
+it("Adventure team button targets the pinned team panel without unpinning when team is pinned to another session", async () => {
+  localStorage.clear();
+  terminalMock.connected = true;
+  const servers = await loadServers(), server = servers[0];
+  const tmuxFor = (id: string, created: number) => ({ id, created, name: `${id}-lead` });
+  const lead = (project: string, tmux: { id: string; created: number; name: string }) => ({
+    project, email: `${project}-lead@example.invalid`, role: "Lead",
+    host: server.host, port: server.port, username: server.username, workdir: `/work/${project}`, tmux,
+  });
+  const alphaLead = lead("alpha", tmuxFor("$61", 61));
+  const betaLead = lead("beta", tmuxFor("$62", 62));
+  const gammaLead = lead("gamma", tmuxFor("$63", 63));
+  teamServiceMock.url = "https://team.example.invalid/api/v1";
+  teamServiceMock.projects = ["alpha", "beta", "gamma"];
+  teamServiceMock.snapshots = Object.fromEntries(
+    [["alpha", alphaLead], ["beta", betaLead], ["gamma", gammaLead]].map(([project, member]) => [
+      project,
+      { project, seq: 1, lseq: 1, members: [member], ai: {}, live: {}, machines: {}, offline: false, status: "online", identity: project },
+    ]),
+  ) as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command => command === "agent_sessions" ? { sessions: [] } : []);
+  saveWorkspace({
+    tabs: [
+      { id: "tab-alpha", activePane: 0, panes: [{ id: "pane-alpha", server, tmux: alphaLead.tmux }] },
+      { id: "tab-beta", activePane: 0, panes: [{ id: "pane-beta", server, tmux: betaLead.tmux }] },
+    ],
+    activeTabId: "tab-alpha",
+    groups: [],
+    cwds: {},
+  });
+  const view = render(<App />);
+  await act(async () => {});
+
+  // Open team on tab-alpha, pin it to pane-alpha, then switch to tab-beta
+  fireEvent.click(screen.getByRole("button", { name: "团队 · 打开成员终端" }));
+  await waitFor(() => expect(screen.getByText("团队 · alpha")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "固定到当前会话" }));
+  expect(screen.getByRole("button", { name: "取消固定" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(view.container.querySelectorAll(".tab")[1]);
+  await act(async () => {});
+  expect(screen.getByText("团队 · alpha")).toBeTruthy();
+
+  // Open Adventure and click "查看 gamma 团队" -> targets pinned team panel without unpinning
+  fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看 gamma 团队" }));
+  await waitFor(() => expect(screen.getByText("团队 · gamma")).toBeTruthy());
+  expect((screen.getByLabelText("团队项目") as HTMLSelectElement).value).toBe("gamma");
+  expect(screen.getByRole("button", { name: "取消固定" }).getAttribute("aria-pressed")).toBe("true");
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-member-key")).toBe("gamma-lead@example.invalid"));
+  view.unmount();
+});
+
 it("keeps the server list as a rail panel and moves it to the other rail by drag", async () => {
   localStorage.clear();
   const view = render(<App />);

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { collectSyncUi, restoreSyncUi, SFTP_SYNC_CWD_EVENT, SFTP_SYNC_CWD_KEY } from "../src/lib/syncUi";
 import { SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "../src/lib/sideViews";
+import { PROJECT_ALIAS_EVENT, PROJECT_ALIAS_KEY } from "../src/lib/projectAlias";
 import { defaultLookupSettings, loadLookupSettings, TASK_LOOKUP_KEY, TASK_LOOKUP_EVENT } from "../src/lib/taskLookup";
 
 it("round-trips every task lookup preference and notifies mounted consumers", () => {
@@ -118,4 +119,18 @@ it("includes SFTP sync-cwd preference in sync backup (default false) and notifie
   expect(localStorage.getItem(SFTP_SYNC_CWD_KEY)).toBe("true");
   expect(listener).toHaveBeenCalledOnce();
   window.removeEventListener(SFTP_SYNC_CWD_EVENT, listener);
+});
+
+it("includes project aliases in the UI sync table and notifies mounted consumers on restore", () => {
+  const saved = JSON.stringify({ alpha: "阿尔法" });
+  localStorage.setItem(PROJECT_ALIAS_KEY, saved);
+  const backup = collectSyncUi();
+  expect(backup[PROJECT_ALIAS_KEY]).toBe(saved);
+  localStorage.removeItem(PROJECT_ALIAS_KEY);
+  const listener = vi.fn();
+  window.addEventListener(PROJECT_ALIAS_EVENT, listener);
+  restoreSyncUi({ [PROJECT_ALIAS_KEY]: JSON.stringify({ beta: "贝塔" }) });
+  expect(localStorage.getItem(PROJECT_ALIAS_KEY)).toBe(JSON.stringify({ beta: "贝塔" }));
+  expect(listener).toHaveBeenCalledOnce();
+  window.removeEventListener(PROJECT_ALIAS_EVENT, listener);
 });
