@@ -21,18 +21,23 @@ pub(crate) fn identifier(value: &str) -> bool {
 /// Accept only the read-only endpoints this feature needs.
 pub(crate) fn board_path(path: &str) -> Result<(), String> {
     let invalid = || "不支持的看板查询路径".to_string();
-    if path == "/api/v1/agent-sessions" {
-        return Ok(());
+    let (route, query) = match path.split_once('?') {
+        Some((r, q)) => (r, Some(q)),
+        None => (path, None),
+    };
+    if route == "/api/v1/agent-sessions" {
+        return if query.is_none() { Ok(()) } else { Err(invalid()) };
     }
-    let rest = path.strip_prefix("/api/v1/projects").ok_or_else(invalid)?;
+    let rest = route.strip_prefix("/api/v1/projects").ok_or_else(invalid)?;
     if rest.is_empty() {
-        return Ok(());
+        return if query.is_none() { Ok(()) } else { Err(invalid()) };
     }
     let parts: Vec<&str> = rest.strip_prefix('/').ok_or_else(invalid)?.split('/').collect();
     let ok = match parts.as_slice() {
-        [slug, "statuses"] | [slug, "tasks"] => identifier(slug),
+        [slug, "statuses"] | [slug, "tasks"] => query.is_none() && identifier(slug),
+        [slug, "activities"] => identifier(slug) && valid_activities_query(query),
         [slug, "tasks", code] | [slug, "tasks", code, "dependencies"] => {
-            identifier(slug) && identifier(code)
+            query.is_none() && identifier(slug) && identifier(code)
         }
         _ => false,
     };
@@ -41,6 +46,14 @@ pub(crate) fn board_path(path: &str) -> Result<(), String> {
     } else {
         Err(invalid())
     }
+}
+
+fn valid_activities_query(query: Option<&str>) -> bool {
+    let Some(q) = query else { return true };
+    let Some(raw) = q.strip_prefix("limit=") else { return false };
+    !raw.is_empty()
+        && raw.bytes().all(|b| b.is_ascii_digit())
+        && raw.parse::<u16>().is_ok_and(|n| (1..=500).contains(&n))
 }
 
 pub(crate) fn board_url(value: &str) -> Result<reqwest::Url, String> {
@@ -196,6 +209,8 @@ mod tests {
             "/api/v1/projects",
             "/api/v1/projects/smart-table/statuses",
             "/api/v1/projects/smart-table/tasks",
+            "/api/v1/projects/smart-table/activities",
+            "/api/v1/projects/smart-table/activities?limit=100",
             "/api/v1/projects/example-project/tasks/DD-RETRY-403-GAP",
             "/api/v1/projects/amail/tasks/AM-42/dependencies",
             "/api/v1/agent-sessions",
@@ -206,6 +221,10 @@ mod tests {
             "/api/v1/projects/",
             "/api/v1/projects/x/tasks/T1/claim",
             "/api/v1/projects/x/tasks?assignee=a",
+            "/api/v1/projects/x/activities?limit=0",
+            "/api/v1/projects/x/activities?limit=501",
+            "/api/v1/projects/x/activities?limit=abc",
+            "/api/v1/projects/x/activities?actor=lead",
             "/api/v1/projects/../human/session",
             "/api/v1/projects/x/tasks/T1%2F..",
             "/api/v1/human/session",
