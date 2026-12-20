@@ -1,4 +1,4 @@
-import { THEMES, type ThemePreset } from "./themes";
+import type { ThemePreset } from "./themes";
 
 // Palette references and adaptation notes: docs/themes.md.
 type Colors = [string, string, string, string, string, string];
@@ -208,6 +208,18 @@ const ink = preset(
   ["#f08088", "#8ed4a1", "#e7c779", "#83b3f5", "#bda0eb", "#80d0db"],
 );
 
+const catppuccinLatte = preset(
+  "hybrid-catppuccin-light",
+  "Catppuccin Latte",
+  "Latte 奶白面板",
+  "light",
+  "#eff1f5",
+  "#e6e9ef",
+  "#4c4f69",
+  "#6c6f85",
+  "#ccd0da",
+  ["#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#8839ef", "#179299"],
+);
 const catppuccinMacchiato = preset(
   "hybrid-catppuccin-dark",
   "Macchiato",
@@ -268,36 +280,6 @@ const githubDarkDimmed = preset(
   "#444c56",
   ["#f47067", "#57ab5a", "#c69026", "#539bf5", "#b083f0", "#39c5cf"],
 );
-function lazyBase(id: string): () => ThemePreset {
-  return () => {
-    const theme = THEMES.find((t) => t.id === id);
-    if (!theme) throw new Error(`base theme not found: ${id}`);
-    return theme;
-  };
-}
-function mixedFrom(
-  id: string,
-  name: string,
-  description: string,
-  ui: ThemePreset | (() => ThemePreset),
-  terminal: ThemePreset | (() => ThemePreset),
-  accent: string,
-): ThemePreset {
-  const resolve = (value: ThemePreset | (() => ThemePreset)) =>
-    typeof value === "function" ? value() : value;
-  return {
-    id,
-    name,
-    description,
-    category: "mixed",
-    get ui() {
-      return { ...resolve(ui).ui, accent };
-    },
-    get term() {
-      return { ...resolve(terminal).term };
-    },
-  };
-}
 function mixed(
   id: string,
   name: string,
@@ -327,11 +309,11 @@ export const EXTRA_THEMES: ThemePreset[] = [
   ocean,
   forest,
   ink,
-  mixedFrom(
+  mixed(
     "hybrid-catppuccin",
     "Catppuccin · 奶霜夜",
     "Latte 奶白面板＋Macchiato 终端",
-    lazyBase("catppuccin-latte"),
+    catppuccinLatte,
     catppuccinMacchiato,
     "#8839ef",
   ),

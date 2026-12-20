@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { applyTheme, getTheme } from "./themes";
+import { applyTheme, getTheme, LEGACY_THEME_ALIASES } from "./themes";
 import type { AppSettings, ServerEntry } from "./types";
 
 // ---- 服务器条目：后端 JSON + keyring 持久化 ----
@@ -31,8 +31,14 @@ const SETTINGS_KEY = "dssh.settings";
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw)
-      return { ...defaultSettings(), ...(JSON.parse(raw) as AppSettings) };
+    if (raw) {
+      const settings = {
+        ...defaultSettings(),
+        ...(JSON.parse(raw) as AppSettings),
+      };
+      settings.themeId = LEGACY_THEME_ALIASES[settings.themeId] ?? settings.themeId;
+      return settings;
+    }
   } catch {
     /* 损坏则用默认 */
   }

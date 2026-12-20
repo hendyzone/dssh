@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { THEMES, applyTheme, getTheme, themeCategory } from "../src/themes";
+import { loadSettings } from "../src/store";
 import SettingsModal from "../src/components/SettingsModal";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -54,4 +55,20 @@ it("filters mixed themes, searches by name and selects a preset", () => {
   });
   expect(document.querySelectorAll(".theme-card")).toHaveLength(1);
   expect(screen.getByRole("button", { name: /One Dark Pro/ })).toBeTruthy();
+});
+
+it("normalizes legacy theme ids when loading settings and marks the migrated theme active", () => {
+  localStorage.setItem("dssh.settings", JSON.stringify({ themeId: "hybrid-blue" }));
+  const settings = loadSettings();
+  expect(settings.themeId).toBe("hybrid-github");
+  render(
+    <SettingsModal
+      settings={settings}
+      onChange={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  const card = screen.getByRole("button", { name: /GitHub · 柔夜/ });
+  expect(card.textContent).toContain("使用中");
+  expect(card.getAttribute("aria-pressed")).toBe("true");
 });

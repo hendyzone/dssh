@@ -181,7 +181,7 @@ export function themeCategory(theme: ThemePreset): "dark" | "light" | "mixed" {
   );
 }
 
-const LEGACY_THEME_ALIASES: Record<string, string> = {
+export const LEGACY_THEME_ALIASES: Record<string, string> = {
   nord: "graphite",
   "hybrid-emerald": "hybrid-github",
   "hybrid-blue": "hybrid-github",
