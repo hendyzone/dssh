@@ -184,11 +184,16 @@ export default function App() {
   };
   // Left and right rails share one layout: side, order and visibility per panel.
   const panelLayout = useMemo(() => settingsLayout(settings), [settings.panelLayout]);
-  const shellRef = useRef<HTMLDivElement>(null);
-  const drawerLayout = useDrawerLayout(shellRef);
   const [sideViews, setSideViews] = useState<SideViewsState>(() =>
     loadSideViews(panelLayout, availablePanels),
   );
+  const shellRef = useRef<HTMLDivElement>(null);
+  const drawers = useDrawerLayout(
+    shellRef,
+    sideViews.left !== null,
+    sideViews.right !== null,
+  );
+  const hasDrawer = drawers.left || drawers.right;
   const applySideViews = useCallback(
     (updater: (prev: SideViewsState) => SideViewsState) => {
       setSideViews((prev) => {
@@ -199,6 +204,13 @@ export default function App() {
     },
     [],
   );
+  const closeDrawers = () =>
+    applySideViews((prev) => {
+      let next = prev;
+      if (drawers.left) next = closeSide(next, "left");
+      if (drawers.right) next = closeSide(next, "right");
+      return next;
+    });
   useEffect(() => {
     applySideViews((prev) => reconcileSideViews(prev, panelLayout, availablePanels));
   }, [panelLayout, availablePanels, applySideViews]);
@@ -1006,10 +1018,10 @@ export default function App() {
           event.preventDefault();
           event.stopPropagation();
           setServerPickerOpen(false);
-        } else if (drawerLayout && (sideViews.left || sideViews.right)) {
+        } else if (drawers.left || drawers.right) {
           event.preventDefault();
           event.stopPropagation();
-          applySideViews((prev) => closeSide(closeSide(prev, "left"), "right"));
+          closeDrawers();
         }
         return;
       }
@@ -1065,8 +1077,9 @@ export default function App() {
     panelLayout,
     railAvailableSet,
     applySideViews,
-    drawerLayout,
-    sideViews,
+    drawers.left,
+    drawers.right,
+    closeDrawers,
   ]);
 
   // ---- 服务器条目 ----
@@ -1351,11 +1364,12 @@ export default function App() {
   const renderSideView = (side: PanelSide) => {
     const view = side === "left" ? sideViews.left : sideViews.right;
     if (!view) return null;
+    const sideDrawer = side === "left" ? drawers.left : drawers.right;
     if (view === "connections") {
       return (
         <div
-          className={`connections-dock connections-dock-${side}${drawerLayout ? " is-drawer" : ""}`}
-          data-drawer={String(drawerLayout)}
+          className={`connections-dock connections-dock-${side}${sideDrawer ? " is-drawer" : ""}`}
+          data-drawer={String(sideDrawer)}
         >
           <Sidebar
             recentIds={recentIds}
@@ -1564,7 +1578,7 @@ export default function App() {
       <PanelDock
         kind={view}
         side={side}
-        drawer={drawerLayout}
+        drawer={sideDrawer}
         notice={pinNotices[view]}
         onSideChange={(next) => movePanelToSide(view, next)}
       >
@@ -1587,14 +1601,15 @@ export default function App() {
       <div
         className="workspace-shell"
         ref={shellRef}
-        data-layout={drawerLayout ? "drawer" : "docked"}
+        data-layout={hasDrawer ? "drawer" : "docked"}
       >
       {renderSideView("left")}
       <main
         className="main-area"
-        onClick={() => {
-          if (drawerLayout)
-            applySideViews((prev) => closeSide(closeSide(prev, "left"), "right"));
+        onClick={(event) => {
+          if (!(drawers.left || drawers.right)) return;
+          const target = event.target as Element | null;
+          if (target?.closest(".session-content, .welcome")) closeDrawers();
         }}
       >
         {taskStates.some((task) => task.unread) && (

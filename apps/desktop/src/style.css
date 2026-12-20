@@ -1430,13 +1430,13 @@ input[type="range"] {
 .connections-dock{display:flex;flex:0 0 auto;min-width:0;min-height:0}
 .connections-dock-right .sidebar{border-right:0;border-left:1px solid var(--ui-border)}
 .icon-rail{flex:0 0 36px;height:100%}
-/* 窄窗口：侧栏浮在主区之上，不挤占终端宽度。 */
-.workspace-shell[data-layout="drawer"] .connections-dock,
-.workspace-shell[data-layout="drawer"] .panel-dock{position:absolute;top:0;bottom:0;z-index:30;max-width:100%;box-shadow:0 0 24px rgba(0,0,0,.35)}
-.workspace-shell[data-layout="drawer"] .connections-dock-left,
-.workspace-shell[data-layout="drawer"] .panel-dock-left{left:0;border-right:1px solid var(--ui-border)}
-.workspace-shell[data-layout="drawer"] .connections-dock-right,
-.workspace-shell[data-layout="drawer"] .panel-dock-right{right:0;border-left:1px solid var(--ui-border)}
+/* 窄窗口：处于抽屉状态的侧栏浮在主区之上，不挤占终端宽度。 */
+.connections-dock.is-drawer,
+.panel-dock.is-drawer{position:absolute;top:0;bottom:0;z-index:30;max-width:100%;box-shadow:0 0 24px rgba(0,0,0,.35)}
+.connections-dock-left.is-drawer,
+.panel-dock-left.is-drawer{left:0;border-right:1px solid var(--ui-border)}
+.connections-dock-right.is-drawer,
+.panel-dock-right.is-drawer{right:0;border-left:1px solid var(--ui-border)}
 
 .detached-window { height:100vh; display:flex; flex-direction:column; overflow:hidden; background:var(--bg-primary); color:var(--text-primary); }
 .detached-header { display:flex; align-items:center; gap:12px; padding:8px 12px; border-bottom:1px solid var(--border-color); }
