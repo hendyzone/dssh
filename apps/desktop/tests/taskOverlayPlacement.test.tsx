@@ -146,15 +146,31 @@ describe("task overlay sits at the terminal area's top-left in every App layout"
     const overlay = await screen.findByRole("dialog", { name: "任务详情" });
     await within(overlay).findByText("左右侧栏重构");
 
-    // The layout under test really is the one rendered.
-    const dock = container.querySelector<HTMLElement>(".connections-dock")!;
-    expect(dock.classList.contains(`connections-dock-${connections}`)).toBe(true);
+    // The layout under test really is the one rendered under the unified one-view-per-side rule:
+    // side docks live at the app shell level (before or after .main-area); opening team on the
+    // same side as connections replaces connections on that side.
     const mainArea = container.querySelector<HTMLElement>(".main-area")!;
-    const follows = dock.compareDocumentPosition(mainArea) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(!!follows).toBe(connections === "left");
-    const teamDock = container.querySelector<HTMLElement>(".session-body:not([hidden]) .panel-dock");
-    if (team === "closed") expect(teamDock).toBeNull();
-    else expect(teamDock?.classList.contains(`panel-dock-${team}`)).toBe(true);
+    const dock = container.querySelector<HTMLElement>(".connections-dock");
+    const teamDock = container.querySelector<HTMLElement>(".panel-dock");
+    const sameSideReplace = team !== "closed" && team === connections;
+
+    if (sameSideReplace) {
+      expect(dock).toBeNull();
+    } else {
+      expect(dock).toBeTruthy();
+      expect(dock!.classList.contains(`connections-dock-${connections}`)).toBe(true);
+      const follows = dock!.compareDocumentPosition(mainArea) & Node.DOCUMENT_POSITION_FOLLOWING;
+      expect(!!follows).toBe(connections === "left");
+    }
+
+    if (team === "closed") {
+      expect(teamDock).toBeNull();
+    } else {
+      expect(teamDock).toBeTruthy();
+      expect(teamDock!.classList.contains(`panel-dock-${team}`)).toBe(true);
+      const teamFollows = teamDock!.compareDocumentPosition(mainArea) & Node.DOCUMENT_POSITION_FOLLOWING;
+      expect(!!teamFollows).toBe(team === "left");
+    }
 
     // Placement: laid out against the terminal area, anchored top-left inside it.
     const anchor = containingBlock(overlay)!;
@@ -164,11 +180,11 @@ describe("task overlay sits at the terminal area's top-left in every App layout"
 
     // Never over the connections sidebar or a docked side panel: neither is inside the terminal area
     // the overlay is confined to, and the overlay is not inside either of them.
-    expect(anchor.contains(dock)).toBe(false);
+    if (dock) expect(anchor.contains(dock)).toBe(false);
     expect(overlay.closest(".connections-dock, .panel-dock")).toBeNull();
     if (teamDock) {
       expect(anchor.contains(teamDock)).toBe(false);
-      expect(teamDock.parentElement).toBe(anchor.parentElement);
+      expect(teamDock.parentElement).toBe(mainArea.parentElement);
     }
   });
 });

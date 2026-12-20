@@ -360,3 +360,39 @@ it("keeps auto-open team when clicking a status bar member", async () => {
   expect(view.container.querySelector('[aria-label="team 停靠面板"]')).toBeTruthy();
   view.unmount();
 });
+
+it("keeps a single settings button reachable in the left rail when left is collapsed or showing a non-connections view", async () => {
+  const view = render(<App />);
+  await act(async () => {});
+
+  // Exactly one settings button exists (in left rail footer, not duplicated in Sidebar)
+  const leftRail = view.container.querySelector(".icon-rail-left")!;
+  expect(screen.getAllByTitle("设置")).toHaveLength(1);
+  expect(within(leftRail as HTMLElement).getByRole("button", { name: "设置" })).toBeTruthy();
+
+  // Case 1: Left side collapsed -> settings button still visible and opens modal
+  fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+  expect(view.container.querySelector(".sidebar")).toBeNull();
+  fireEvent.click(within(leftRail as HTMLElement).getByRole("button", { name: "设置" }));
+  expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
+
+  // Move sftp to left side inside settings, close settings, and open sftp on left (replacing connections)
+  const sideTab = screen.getByRole("tab", { name: "侧栏" });
+  fireEvent.mouseDown(sideTab);
+  fireEvent.click(sideTab);
+  await act(async () => {});
+  const sftpRow = document.querySelector('[data-panel-row="sftp"]')!;
+  fireEvent.click(within(sftpRow as HTMLElement).getByRole("button", { name: "左侧" }));
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "设置" }), { key: "Escape" });
+  await act(async () => {});
+
+  // Case 2: Left side showing non-connections view (sftp) -> settings button still reachable
+  fireEvent.click(leftRail.querySelector('[data-panel-icon="sftp"]')!);
+  expect(view.container.querySelector(".sidebar")).toBeNull();
+  expect(view.container.querySelector('[aria-label="sftp 停靠面板"]')).toBeTruthy();
+  const settingsBtn = within(leftRail as HTMLElement).getByRole("button", { name: "设置" });
+  expect(settingsBtn.title).toBe("设置");
+  fireEvent.click(settingsBtn);
+  expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
+  view.unmount();
+});

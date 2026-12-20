@@ -1213,6 +1213,7 @@ export default function App() {
       active={railActiveOn(side)}
       onSelect={toggleView}
       onMove={movePanel}
+      onOpenSettings={side === "left" ? () => setShowSettings(true) : undefined}
     />
   );
 
@@ -1232,7 +1233,6 @@ export default function App() {
             onEdit={(s) => setFormTarget(s)}
             onDelete={removeServer}
             onServersChanged={setServers}
-            onOpenSettings={() => setShowSettings(true)}
             onHide={() => closeViewSide(side)}
           />
         </div>

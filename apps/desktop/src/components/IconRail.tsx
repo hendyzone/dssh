@@ -1,17 +1,19 @@
 import { useState, type DragEvent } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { Button } from "./ui/button";
+import { IconSettings } from "./Icons";
 import PanelIcon from "./PanelIcon";
 import type { PanelDefinition, PanelId, PanelSide } from "../lib/sidePanelLayout";
 import "./IconRail.css";
 
 /** One generic icon rail; both sides use it and panels keep their contents untouched. */
-export default function IconRail({side, items, active, onSelect, onMove}: {
+export default function IconRail({side, items, active, onSelect, onMove, onOpenSettings}: {
   side: PanelSide;
   items: PanelDefinition[];
   active: string | null;
   onSelect: (id: PanelId) => void;
   onMove: (id: PanelId, side: PanelSide, index: number) => void;
+  onOpenSettings?: () => void;
 }) {
   const [dragging, setDragging] = useState<PanelId | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -62,6 +64,18 @@ export default function IconRail({side, items, active, onSelect, onMove}: {
           </Tooltip>
         </div>
       ))}
+      {onOpenSettings && (
+        <div className="icon-rail-footer">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="设置" title="设置" onClick={onOpenSettings}>
+                <IconSettings size={17}/>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side={side === "right" ? "left" : "right"} sideOffset={10}>设置</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
     </nav>
   </TooltipProvider>;
 }

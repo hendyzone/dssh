@@ -32,7 +32,7 @@ interface Props {
   onImport?: () => void;
   onEdit: (s: ServerEntry) => void;
   onDelete: (id: string) => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
   onHide: () => void;
   onServersChanged?: (servers: ServerEntry[]) => void;
 }
@@ -377,15 +377,17 @@ export default function Sidebar({
           >
             <IconFolder size={15} />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="icon-btn"
-            onClick={onOpenSettings}
-            title="设置"
-          >
-            <IconSettings />
-          </Button>
+          {onOpenSettings && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="icon-btn"
+              onClick={onOpenSettings}
+              title="设置"
+            >
+              <IconSettings />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"

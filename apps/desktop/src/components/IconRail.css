@@ -6,3 +6,4 @@
 .icon-rail .icon-rail-slot [data-panel-icon]{cursor:grab}
 .icon-rail .icon-rail-slot [data-panel-icon]:active{cursor:grabbing}
 .icon-rail.is-dragging .icon-rail-slot [data-panel-icon]{opacity:.75}
+.icon-rail-footer{margin-top:auto;display:flex;flex-direction:column;align-items:center;padding:2px 0}
