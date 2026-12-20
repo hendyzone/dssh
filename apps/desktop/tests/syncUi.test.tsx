@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { collectSyncUi, restoreSyncUi } from "../src/lib/syncUi";
+import { SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "../src/lib/sideViews";
 import { defaultLookupSettings, loadLookupSettings, TASK_LOOKUP_KEY, TASK_LOOKUP_EVENT } from "../src/lib/taskLookup";
 
 it("round-trips every task lookup preference and notifies mounted consumers", () => {
@@ -88,4 +89,18 @@ it("drops retired manual project overrides when collecting and restoring old UI 
  expect(JSON.parse(collectSyncUi()[TASK_LOOKUP_KEY])).not.toHaveProperty("overrides");
  restoreSyncUi({[TASK_LOOKUP_KEY]:JSON.stringify({...defaultLookupSettings(),overrides:{"tmux:legacy:lead":"old-project"}})});
  expect(JSON.parse(localStorage.getItem(TASK_LOOKUP_KEY)!)).not.toHaveProperty("overrides");
+});
+
+it("includes side views state in sync backup and notifies mounted consumers on restore", () => {
+  const saved = JSON.stringify({ left: null, right: "sftp", lastLeft: "connections", lastRight: "sftp" });
+  localStorage.setItem(SIDE_VIEWS_KEY, saved);
+  const backup = collectSyncUi();
+  expect(backup[SIDE_VIEWS_KEY]).toBe(saved);
+  localStorage.removeItem(SIDE_VIEWS_KEY);
+  const listener = vi.fn();
+  window.addEventListener(SIDE_VIEWS_EVENT, listener);
+  restoreSyncUi(backup);
+  expect(localStorage.getItem(SIDE_VIEWS_KEY)).toBe(saved);
+  expect(listener).toHaveBeenCalledOnce();
+  window.removeEventListener(SIDE_VIEWS_EVENT, listener);
 });

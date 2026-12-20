@@ -58,12 +58,16 @@ export default function SidePanelSettings({layout, onChange, availablePanels}: {
             {sideButton(item.id, "left", "左")}
             {sideButton(item.id, "right", "右")}
           </span>
-          <label className="side-panel-settings-show">
-            <input type="checkbox" checked={!pref.hidden} disabled={!pref.hidden && !rows.some(other => other.id !== item.id && !layout[other.id].hidden)}
+          <label className="side-panel-settings-show" title={item.id === "connections" ? "连接入口不可隐藏" : undefined}>
+            <input type="checkbox" checked={!pref.hidden}
+              disabled={item.id === "connections" || (!pref.hidden && !rows.some(other => other.id !== item.id && !layout[other.id].hidden))}
               aria-label={`显示 ${item.label}`}
               onChange={event => onChange(setPanelHidden(layout, item.id, !event.target.checked))}/>
             显示
           </label>
+          {item.id === "connections" && (
+            <span className="side-panel-settings-hint">连接入口不可隐藏</span>
+          )}
         </li>;
       })}
     </ul>

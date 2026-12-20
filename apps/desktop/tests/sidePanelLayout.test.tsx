@@ -57,22 +57,22 @@ it("reorders inside a rail and moves across rails while keeping the arrows order
     .toEqual(["sftp", "connections"]);
 });
 
-it("cannot hide the last visible panel and can restore defaults", () => {
-  // Hiding is allowed while other panels stay visible…
-  expect(setPanelHidden(defaultLayout(), "connections", true).connections.hidden).toBe(true);
-  // …but the last one stays visible.
+it("keeps connections non-hideable and can hide/restore other panels", () => {
+  // Connections can never be hidden.
+  expect(setPanelHidden(defaultLayout(), "connections", true).connections.hidden).toBe(false);
+  // Other panels can be hidden while connections remains visible.
+  expect(setPanelHidden(defaultLayout(), "sftp", true).sftp.hidden).toBe(true);
   const hiddenMany = Object.entries(defaultLayout()).reduce<PanelLayout>((layout, [id]) =>
-    id === "tmux" ? layout : setPanelHidden(layout, id, true), defaultLayout());
-  expect(visibleIds(hiddenMany)).toEqual(["tmux"]);
-  expect(setPanelHidden(hiddenMany, "tmux", true).tmux.hidden).toBe(false);
-  // the settings checkbox is disabled exactly for the last visible panel
-  render(<SidePanelSettings layout={hiddenMany} onChange={() => {}}/>);
-  const remaining = visibleIds(hiddenMany)[0];
+    setPanelHidden(layout, id, true), defaultLayout());
+  expect(visibleIds(hiddenMany)).toEqual(["connections"]);
+  expect(setPanelHidden(hiddenMany, "connections", true).connections.hidden).toBe(false);
+  // Settings checkbox for connections is disabled with a reason hint.
+  render(<SidePanelSettings layout={defaultLayout()} onChange={() => {}}/>);
   const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
   const boxFor = (id: string) => boxes.find(box => box.getAttribute("aria-label") === `显示 ${labelOf(id)}`)!;
-  expect(boxFor(remaining).disabled).toBe(true);
-  const others = ["connections", "sftp", "tmux", "team"].filter(id => id !== remaining && !hiddenMany[id].hidden);
-  for (const id of others) expect(boxFor(id).disabled).toBe(false);
+  expect(boxFor("connections").disabled).toBe(true);
+  expect(screen.getByText("连接入口不可隐藏")).toBeTruthy();
+  for (const id of ["sftp", "tmux", "team"]) expect(boxFor(id).disabled).toBe(false);
 });
 
 it("settings rows change side, visibility and order, and reach the icon rails", async () => {
@@ -129,16 +129,19 @@ function labelOf(id: string) {
   return {sftp: "文件 · SFTP", tmux: "tmux 会话", team: "团队 · 打开成员终端", connections: "服务器与连接"}[id] ?? id;
 }
 
-it("uses a server icon and show/hide hints for the connection panel entry", () => {
+it("uses consistent title and aria-label matching item.label for all rail entries", () => {
   const onSelect = vi.fn();
   const options = {side: "left" as const, items: railPanels(defaultLayout(), "left"),
     active: "connections", onSelect, onMove: vi.fn()};
   const view = render(<IconRail {...options}/>);
   const button = screen.getByRole("button", {name: "服务器与连接"});
   expect(button.querySelector("svg.lucide-server")).toBeTruthy();
-  expect(button.title).toBe("隐藏连接面板");
+  expect(button.title).toBe("服务器与连接");
+  expect(button.getAttribute("aria-label")).toBe(button.title);
+  expect(button.getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(button);
   expect(onSelect).toHaveBeenCalledWith("connections");
   view.rerender(<IconRail {...options} active={null}/>);
-  expect(button.title).toBe("显示连接面板");
+  expect(button.title).toBe("服务器与连接");
+  expect(button.getAttribute("aria-pressed")).toBe("false");
 });

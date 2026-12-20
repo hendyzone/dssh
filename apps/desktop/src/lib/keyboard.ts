@@ -6,8 +6,12 @@ export function isComposingKey(
 }
 
 export function isAppShortcut(event: KeyboardEvent): boolean {
-  if (isComposingKey(event) || event.altKey) return false;
-  if (event.ctrlKey && !event.metaKey && event.key === "Tab") return true;
+  if (isComposingKey(event)) return false;
+  if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") return true;
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "b") {
+    return true;
+  }
+  if (event.altKey) return false;
   return (
     (event.ctrlKey || event.metaKey) &&
     !event.shiftKey &&

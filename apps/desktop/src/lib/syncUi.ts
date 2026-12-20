@@ -1,8 +1,11 @@
 import { defaultSettings } from "../store";
+import { defaultLayout } from "./sidePanelLayout";
+import { defaultSideViews, SIDE_VIEWS_EVENT, SIDE_VIEWS_KEY } from "./sideViews";
 import { loadLookupSettings, TASK_LOOKUP_KEY, TASK_LOOKUP_EVENT, defaultLookupSettings, clearBoardCache } from "./taskLookup";
 
 const DEFAULTS: Record<string, string> = {
   [TASK_LOOKUP_KEY]: JSON.stringify(defaultLookupSettings()),
+  [SIDE_VIEWS_KEY]: JSON.stringify(defaultSideViews(defaultLayout())),
   "dssh.settings": "",
   "dssh.sftp.hidden": "true",
   "dssh.sftp.application": "",
@@ -60,6 +63,7 @@ export function restoreSyncUi(values: Record<string, string>): void {
   }
   window.dispatchEvent(new Event("dssh-panel-position"));
   window.dispatchEvent(new Event("dssh-collaboration-changed"));
+  window.dispatchEvent(new Event(SIDE_VIEWS_EVENT));
   if (Object.prototype.hasOwnProperty.call(values, TASK_LOOKUP_KEY)) {
     clearBoardCache();
     window.dispatchEvent(new Event(TASK_LOOKUP_EVENT));

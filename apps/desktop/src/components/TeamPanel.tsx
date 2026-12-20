@@ -14,7 +14,7 @@ import { restoreTeamWindowOnce } from "../lib/teamWindowSync";
 
 export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange, navigation, onClose, standaloneLookup = false, taskLookup, onOpenTaskDetail, officeSnapshot, officeVisible = true, onPopOut, onRoomOpenChange, focusMember, onFocused, teamWindowHost}: {
   onLookupScopeChange?: (paneId:string,scope?:TeamLookupScope)=>void;
-  sessionId: string; pane: SessionInfo; profile?: CollaborationProfile; navigation: TeamNavigation; onClose: () => void;
+  sessionId: string; pane?: SessionInfo; profile?: CollaborationProfile; navigation: TeamNavigation; onClose: () => void;
   standaloneLookup?: boolean;
   taskLookup?: { source?: BoardSource; inferred?: { project: string; reason: ProjectReason } };
   onOpenTaskDetail?: (project: string, code: string) => void;
@@ -32,14 +32,15 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
   const service = useTeamService();
   // Manual choice is per pane (tab): switching tabs must not lock another tab's project.
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const project = paneTeamProject(pane, selected[pane.id], profile?.project, service);
+  const paneKey = pane?.id ?? "__global__";
+  const project = paneTeamProject(pane, selected[paneKey], profile?.project, service);
   useEffect(()=>{
     if(focusMember && focusMember.project!==project && service.projects.includes(focusMember.project))
-      setSelected(old=>({...old,[pane.id]:focusMember.project}));
-  },[focusMember?.seq,focusMember?.project,project,pane.id]);
+      setSelected(old=>({...old,[paneKey]:focusMember.project}));
+  },[focusMember?.seq,focusMember?.project,project,paneKey]);
   // A local terminal is only a navigation destination; it never identifies this team.
-  const lookupScope = teamLookupScope(service.url, project ?? profile?.project ?? "", navigation.server, profile);
-  useEffect(()=>{onLookupScopeChange?.(pane.id,lookupScope);return()=>onLookupScopeChange?.(pane.id,undefined);},[pane.id,lookupScope?.key,onLookupScopeChange]);
+  const lookupScope = teamLookupScope(service.url, project ?? profile?.project ?? "", pane?.server, profile);
+  useEffect(()=>{if(!pane)return;onLookupScopeChange?.(pane.id,lookupScope);return()=>onLookupScopeChange?.(pane.id,undefined);},[pane?.id,lookupScope?.key,onLookupScopeChange]);
   const active = {...emptyProfile(), ...(profile?.project===project?profile:{}), enabled:true, membersEnabled:true, project:project??""};
   return <aside className="workspace-panel collaboration-panel">
     <header data-panel-drag-handle tabIndex={0}><strong>团队{project ? ` · ${project}` : ""}</strong><Button variant="ghost" size="icon-sm" aria-label="关闭团队" onClick={onClose}><IconClose/></Button></header>
@@ -49,7 +50,7 @@ export default function TeamPanel({sessionId, pane, profile, onLookupScopeChange
         <TeamMembers sessionId={sessionId} profile={profile} navigation={navigation} board={taskLookup?.source}
           onOpenTaskDetail={onOpenTaskDetail}/> :
         !standaloneLookup && <p role="status">请在协作设置中配置团队服务。</p>) : !project ? <p role="status">请在团队服务设置中添加要订阅的项目。</p> : <>
-        <label className="collaboration-field">团队项目<select value={project} onChange={event=>setSelected(old=>({...old,[pane.id]:event.target.value}))}>
+        <label className="collaboration-field">团队项目<select value={project} onChange={event=>setSelected(old=>({...old,[paneKey]:event.target.value}))}>
           {service.projects.map(name=><option key={name} value={name}>{name}</option>)}
         </select></label>
         <TeamMembers key={JSON.stringify([service.url,project])} sessionId={sessionId} profile={active} navigation={navigation} board={taskLookup?.source}

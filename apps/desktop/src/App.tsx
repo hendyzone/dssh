@@ -14,7 +14,27 @@ import ChangesPanel from "./components/ChangesPanel";
 import { focusTask, focusTmuxPane, taskLabels } from "./lib/taskStatus";
 import { useTmuxProgramStatus } from "./lib/tmuxProgramStatus";
 import IconRail from "./components/IconRail";
-import { panelsOnSide, placePanel, railPanels, settingsLayout, setPanelHidden, setPanelSide, type PanelId, type PanelSide } from "./lib/sidePanelLayout";
+import {
+  PANEL_DEFINITIONS,
+  panelDefinition,
+  panelsOnSide,
+  placePanel,
+  railPanels,
+  settingsLayout,
+  type PanelId,
+  type PanelSide,
+} from "./lib/sidePanelLayout";
+import {
+  closeSide,
+  loadSideViews,
+  openSideView,
+  reconcileSideViews,
+  saveSideViews,
+  SIDE_VIEWS_EVENT,
+  toggleSide,
+  toggleSideView,
+  type SideViewsState,
+} from "./lib/sideViews";
 import CollaborationPanel from "./components/CollaborationPanel";
 import TeamPanel from "./components/TeamPanel";
 import { useOfficeMail } from "./lib/useOfficeMail";
@@ -94,19 +114,48 @@ import {
 import { applyTheme, getTheme } from "./themes";
 import type { AppSettings, ServerEntry, SessionInfo, TabInfo } from "./types";
 
-type SidePanel =
-  | "adventure"
-  | "team"
-  | "collaboration"
-  | "sftp"
-  | "forward"
-  | "tmux"
-  | "tasks"
-  | "changes"
-  | "monitor"
-  | "quota"
-  | null;
 type ContextMenu = { tabId: string; x: number; y: number };
+
+const EMPTY_SERVER: ServerEntry = {
+  id: "",
+  name: "",
+  host: "",
+  port: 0,
+  username: "",
+  authMethod: "password",
+};
+
+function ConnectionRequiredPanel({
+  title,
+  onOpenConnection,
+  onClose,
+}: {
+  title: string;
+  onOpenConnection: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <aside className="workspace-panel panel-empty-state">
+      <header data-panel-drag-handle tabIndex={0}>
+        <strong>{title}</strong>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`关闭${title}`}
+          onClick={onClose}
+        >
+          <IconClose />
+        </Button>
+      </header>
+      <div className="panel-empty-body">
+        <p>先打开一个连接</p>
+        <Button variant="default" size="sm" onClick={onOpenConnection}>
+          打开连接
+        </Button>
+      </div>
+    </aside>
+  );
+}
 
 export default function App() {
   const collaborationProfiles = useCollaboration();
@@ -123,6 +172,47 @@ export default function App() {
     () => enabledPanelIds({ team: teamPluginEnabled, quota: quotaPluginEnabled }),
     [teamPluginEnabled, quotaPluginEnabled],
   );
+  const updateSettings = (next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+  // Left and right rails share one layout: side, order and visibility per panel.
+  const panelLayout = useMemo(() => settingsLayout(settings), [settings.panelLayout]);
+  const [sideViews, setSideViews] = useState<SideViewsState>(() =>
+    loadSideViews(panelLayout, availablePanels),
+  );
+  const applySideViews = useCallback(
+    (updater: (prev: SideViewsState) => SideViewsState) => {
+      setSideViews((prev) => {
+        const next = updater(prev);
+        if (next !== prev) saveSideViews(next);
+        return next;
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    applySideViews((prev) => reconcileSideViews(prev, panelLayout, availablePanels));
+  }, [panelLayout, availablePanels, applySideViews]);
+  useEffect(() => {
+    const sync = () => setSideViews(loadSideViews(panelLayout, availablePanels));
+    window.addEventListener(SIDE_VIEWS_EVENT, sync);
+    return () => window.removeEventListener(SIDE_VIEWS_EVENT, sync);
+  }, [panelLayout, availablePanels]);
+  const updateLayout = (next: typeof panelLayout) => {
+    updateSettings({ ...settings, panelLayout: next });
+    applySideViews((prev) => reconcileSideViews(prev, next, availablePanels));
+  };
+  const movePanelToSide = (id: PanelId, side: PanelSide) => {
+    if (panelLayout[id].side !== side) updateLayout(placePanel(panelLayout, id, side, 9999));
+  };
+  const toggleView = (id: PanelId) =>
+    applySideViews((prev) => toggleSideView(prev, panelLayout, id));
+  const openView = (id: PanelId) =>
+    applySideViews((prev) => openSideView(prev, panelLayout, id));
+  const closeViewSide = (side: PanelSide) =>
+    applySideViews((prev) => closeSide(prev, side));
+  const isViewOpen = (id: PanelId) => sideViews.left === id || sideViews.right === id;
   const serviceTeamsEnabled = !!teamService.url && teamService.projects.length > 0;
   const appUpdate = useAppUpdate();
   useEffect(() => {
@@ -333,7 +423,7 @@ export default function App() {
         if (task) {
           focusTask(id);
           if (task.tmux) connect(pane.server, tab.groupId, {...task.tmux, name:task.title});
-          else {setActiveTabId(tab.id); setSidePanels(old => ({...old, [tab.id]:"tasks"}));}
+          else {setActiveTabId(tab.id); openView("tasks");}
           return;
         }
       }
@@ -360,7 +450,6 @@ export default function App() {
     window.addEventListener("dssh-open-task", open);
     return () => window.removeEventListener("dssh-open-task", open);
   }, []);
-  const [sidePanels, setSidePanels] = useState<Record<string, SidePanel>>({});
   const [formTarget, setFormTarget] = useState<ServerEntry | null | undefined>(
     null,
   );
@@ -425,18 +514,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const updateSettings = (next: AppSettings) => {
-    setSettings(next);
-    saveSettings(next);
-  };
-  // Left and right rails share one layout: side, order and visibility per panel.
-  const panelLayout = useMemo(() => settingsLayout(settings), [settings.panelLayout]);
-  const updateLayout = (next: typeof panelLayout) => updateSettings({...settings, panelLayout: next});
-  const movePanelToSide = (id: PanelId, side: PanelSide) => {
-    if (panelLayout[id].side !== side) updateLayout(placePanel(panelLayout, id, side, 9999));
-  };
-  const [connectionsOpen, setConnectionsOpen] = useState(true);
-
   const setBackendId = useCallback(
     (paneId: string, backendId: string | null) => {
       setBackendIds((prev) => ({ ...prev, [paneId]: backendId }));
@@ -495,7 +572,7 @@ export default function App() {
   const paneTaskContext = (pane: SessionInfo) => ({
     source: statusBoard,
     inferred: inferProject(lookupSettings,pane,teamService,
-      activeTeamLookup?.paneId===pane.id && collaborationPane?.id===pane.id && ["team","collaboration"].includes(sidePanels[activeTabId??""]??"") ? activeTeamLookup.scope : undefined),
+      activeTeamLookup?.paneId===pane.id && collaborationPane?.id===pane.id && (isViewOpen("team") || isViewOpen("collaboration")) ? activeTeamLookup.scope : undefined),
   });
   // Status bar member: a card opened from it (same overlay as terminal task links) and the member
   // to locate once the team panel is open.
@@ -509,17 +586,12 @@ export default function App() {
   }, []);
   const [teamFocus, setTeamFocus] = useState<{paneId: string; project: string; key: string; seq: number}>();
   useEffect(() => {
-    setSidePanels(previous => {
-      const entries = Object.entries(previous);
-      if (!entries.some(([, panel]) => panel && !availablePanels.has(panel))) return previous;
-      return Object.fromEntries(entries.filter(([, panel]) => !panel || availablePanels.has(panel)));
-    });
     if (!teamPluginEnabled) {
       setInlineRoomOpen(false);
       setStatusTask(null);
       setTeamFocus(undefined);
     }
-  }, [availablePanels, teamPluginEnabled]);
+  }, [teamPluginEnabled]);
   const paneTaskLinks = (pane: SessionInfo) => {
     if (!statusBoard || !lookupSettings.terminalLinks) return undefined;
     const { inferred } = paneTaskContext(pane);
@@ -554,7 +626,6 @@ export default function App() {
         prev.map((g) => (g.id === groupId ? { ...g, collapsed: false } : g)),
       );
     setActiveTabId(tab.id);
-    if (tmux) setSidePanels((prev) => ({ ...prev, [tab.id]: "tmux" }));
   };
 
   /** Reopen by the saved server and path; reuse any live SSH connection, otherwise connect first. */
@@ -617,11 +688,6 @@ export default function App() {
       } else if (activeTabId && ids.has(activeTabId)) {
         setActiveTabId(next[next.length - 1]?.id ?? webPages.at(-1)?.id ?? null);
       }
-      return next;
-    });
-    setSidePanels((prev) => {
-      const next = { ...prev };
-      ids.forEach((id) => delete next[id]);
       return next;
     });
     setBackendIds((prev) => {
@@ -752,12 +818,30 @@ export default function App() {
     );
   };
 
-  const togglePanel = (tabId: string, panel: SidePanel) => {
-    setSidePanels((prev) => ({
-      ...prev,
-      [tabId]: prev[tabId] === panel ? null : panel,
-    }));
-  };
+  const railTab = tabs.find((tab) => tab.id === activeTabId);
+  const railTeamAvailable =
+    serviceTeamsEnabled ||
+    hasTaskboardConfigured ||
+    Boolean(activeCollaboration?.enabled && activeCollaboration.membersEnabled);
+  const railAdventureAvailable = serviceTeamsEnabled || officeExists;
+  const railCollaborationAvailable =
+    !!activeCollaboration?.enabled &&
+    (activeCollaboration.taskboardEnabled || activeCollaboration.mailEnabled);
+  const railAvailable = useCallback(
+    (id: PanelId) => {
+      if (!availablePanels.has(id)) return false;
+      if (id === "connections") return true;
+      if (id === "team") return railTeamAvailable;
+      if (id === "adventure") return railAdventureAvailable;
+      if (id === "collaboration") return railCollaborationAvailable;
+      return true;
+    },
+    [availablePanels, railTeamAvailable, railAdventureAvailable, railCollaborationAvailable],
+  );
+  const railAvailableSet = useMemo(
+    () => new Set(PANEL_DEFINITIONS.map((item) => item.id).filter(railAvailable)),
+    [railAvailable],
+  );
 
   // 全局快捷键：不处理复制、粘贴等文本快捷键，终端焦点也能响应本应用快捷键。
   useEffect(() => {
@@ -826,6 +910,9 @@ export default function App() {
         }
       } else if (key === "t") {
         setServerPickerOpen(true);
+      } else if (key === "b") {
+        const side: PanelSide = event.altKey ? "right" : "left";
+        applySideViews((prev) => toggleSide(prev, panelLayout, side, railAvailableSet));
       } else if (/^[1-9]$/.test(event.key)) {
         const tab = displayTabs[Number(event.key) - 1];
         if (tab) setActiveTabId(tab.id);
@@ -846,6 +933,9 @@ export default function App() {
     showSettings,
     showImport,
     tabs,
+    panelLayout,
+    railAvailableSet,
+    applySideViews,
   ]);
 
   // ---- 服务器条目 ----
@@ -1106,28 +1196,7 @@ export default function App() {
     );
   };
 
-  const railTab = tabs.find(tab => tab.id === activeTabId);
-  const railLocal = railTab ? isLocalShell(railTab.panes[railTab.activePane].server) : false;
-  const railPanel = sidePanels[activeTabId ?? ""] ?? null;
-  const railTeamAvailable = serviceTeamsEnabled || hasTaskboardConfigured ||
-    Boolean(activeCollaboration?.enabled && activeCollaboration.membersEnabled);
-  const railAdventureAvailable = serviceTeamsEnabled || officeExists;
-  const railCollaborationAvailable = !!activeCollaboration?.enabled &&
-    (activeCollaboration.taskboardEnabled || activeCollaboration.mailEnabled);
-  const railAvailable = (id: PanelId) => {
-    if (!availablePanels.has(id)) return false;
-    if (id === "connections") return true;
-    if (!railTab) return false;
-    if (railLocal && !["tmux", "tasks", "collaboration", "team", "adventure"].includes(id)) return false;
-    if (id === "team") return railTeamAvailable;
-    if (id === "adventure") return railAdventureAvailable;
-    if (id === "quota") return !railLocal && paneStates[railTab.panes[railTab.activePane].id] === "connected";
-    if (id === "collaboration" && !railCollaborationAvailable) return false;
-    return true;
-  };
-  const railActiveOn = (side: PanelSide) => connectionsOpen && panelLayout.connections.side === side
-    ? "connections"
-    : railPanel && panelLayout[railPanel]?.side === side ? railPanel : null;
+  const railActiveOn = (side: PanelSide) => (side === "left" ? sideViews.left : sideViews.right);
   const railItems = (side: PanelSide) => railPanels(panelLayout, side).filter(item => railAvailable(item.id));
   const movePanel = (id: PanelId, side: PanelSide, index: number) => {
     const items = railItems(side).filter(item => item.id !== id);
@@ -1137,18 +1206,223 @@ export default function App() {
     const position = next ? ordered.indexOf(next) : previous ? ordered.indexOf(previous) + 1 : ordered.length;
     updateLayout(placePanel(panelLayout, id, side, position));
   };
-  const rail = (side: PanelSide) => <IconRail side={side}
-    items={railItems(side)}
-    active={railActiveOn(side)}
-    onSelect={id => { if (id === "connections") { setConnectionsOpen(open => !open); return; } if (activeTabId) togglePanel(activeTabId, id); }}
-    onMove={movePanel}/>;
-  const connectionsPanel = !panelLayout.connections.hidden && connectionsOpen
-    ? <Sidebar recentIds={recentIds} key={sidebarRevision} servers={servers} onConnect={connect}
-        onAdd={(group) => { setNewServerGroup(group); setFormTarget(undefined); }}
-        onImport={() => setShowImport(true)} onEdit={(s) => setFormTarget(s)}
-        onDelete={removeServer} onServersChanged={setServers} onOpenSettings={() => setShowSettings(true)}
-        onHide={() => setConnectionsOpen(false)}/>
-    : null;
+  const rail = (side: PanelSide) => (
+    <IconRail
+      side={side}
+      items={railItems(side)}
+      active={railActiveOn(side)}
+      onSelect={toggleView}
+      onMove={movePanel}
+    />
+  );
+
+  const renderSideView = (side: PanelSide) => {
+    const view = side === "left" ? sideViews.left : sideViews.right;
+    if (!view) return null;
+    if (view === "connections") {
+      return (
+        <div className={`connections-dock connections-dock-${side}`}>
+          <Sidebar
+            recentIds={recentIds}
+            key={sidebarRevision}
+            servers={servers}
+            onConnect={connect}
+            onAdd={(group) => { setNewServerGroup(group); setFormTarget(undefined); }}
+            onImport={() => setShowImport(true)}
+            onEdit={(s) => setFormTarget(s)}
+            onDelete={removeServer}
+            onServersChanged={setServers}
+            onOpenSettings={() => setShowSettings(true)}
+            onHide={() => closeViewSide(side)}
+          />
+        </div>
+      );
+    }
+
+    const activeTab = railTab;
+    const activePane = activeTab?.panes[activeTab.activePane];
+    const activePaneBackend = activePane ? (backendIds[activePane.id] ?? null) : null;
+    const activeLocal = activePane ? isLocalShell(activePane.server) : false;
+    const onClose = () => closeViewSide(side);
+    const openConnection = () => setServerPickerOpen(true);
+    const title = panelDefinition(view)?.label ?? view;
+
+    let content: React.ReactNode = null;
+    if (view === "monitor") {
+      content = !activeTab || activeLocal ? (
+        <ConnectionRequiredPanel title={title} onOpenConnection={openConnection} onClose={onClose} />
+      ) : (
+        <aside className="monitor-dock" id={`monitor-dock-${activeTab.id}-${side}`} />
+      );
+    } else if (view === "quota") {
+      content = (
+        <QuotaPanel
+          servers={quotaServers}
+          visible={true}
+          quotaServerIds={settings.quotaServerIds}
+          onQuotaServerIdsChange={(ids) => updateSettings({ ...settings, quotaServerIds: ids })}
+          onClose={onClose}
+        />
+      );
+    } else if (view === "tasks") {
+      content = (
+        <TasksPanel
+          sessionId={activePaneBackend ?? undefined}
+          serverName={activePane?.server.name}
+          statusError={
+            activePane
+              ? [aiSnapshots[activePane.server.id]?.error, tmuxProgramSnapshots[activePane.server.id]?.error]
+                  .filter(Boolean)
+                  .join("；")
+              : ""
+          }
+          onClose={onClose}
+          onSelect={selectTask}
+        />
+      );
+    } else if (view === "adventure") {
+      content = (
+        <AdventurePanel
+          service={teamService}
+          servers={servers}
+          sessions={officeSessions}
+          avatarTheme={settings.teamAvatarTheme ?? "people"}
+          onOpen={(member, server) => openTeamMember(member, server, activeTab?.groupId)}
+          onClose={onClose}
+        />
+      );
+    } else if (view === "team") {
+      content = (
+        <TeamPanel
+          standaloneLookup={!teamService.url && hasTaskboardConfigured}
+          onLookupScopeChange={onLookupScopeChange}
+          officeSnapshot={officeSnapshot}
+          officeVisible={officeMainVisible}
+          onRoomOpenChange={setInlineRoomOpen}
+          onPopOut={desktopFeatures ? openOfficeWindow : undefined}
+          teamWindowHost={desktopFeatures}
+          key={activePane ? `${activePane.id}:${activePaneBackend}` : "global"}
+          sessionId={activePaneBackend ?? ""}
+          pane={activePane}
+          profile={activeCollaboration}
+          focusMember={activePane && teamFocus?.paneId === activePane.id ? teamFocus : undefined}
+          onFocused={() => setTeamFocus(undefined)}
+          taskLookup={activePane ? paneTaskContext(activePane) : { source: statusBoard }}
+          onOpenTaskDetail={activeTab ? (project, code) => toggleTaskDetail(activeTab.id, project, code) : undefined}
+          onClose={onClose}
+          navigation={{
+            server: activePane?.server ?? EMPTY_SERVER,
+            servers,
+            sessions: officeSessions,
+            onOpen: (member, server) => openTeamMember(member, server, activeTab?.groupId),
+          }}
+        />
+      );
+    } else if (view === "collaboration") {
+      content =
+        activeCollaboration?.enabled && activePane && activeTab ? (
+          <CollaborationPanel
+            lookupPaneId={activePane.id}
+            onLookupScopeChange={onLookupScopeChange}
+            key={`${activePaneBackend}:${collaborationKey(activePane.server.id, activeCollaboration)}`}
+            sessionId={activePaneBackend ?? ""}
+            profile={activeCollaboration}
+            taskLookup={paneTaskContext(activePane)}
+            onOpenTaskDetail={(project, code) => toggleTaskDetail(activeTab.id, project, code)}
+            onClose={onClose}
+            officeSnapshot={officeSnapshot}
+            officeVisible={officeMainVisible}
+            onRoomOpenChange={setInlineRoomOpen}
+            onPopOut={desktopFeatures ? openOfficeWindow : undefined}
+            teamNavigation={{
+              server: activePane.server,
+              servers,
+              sessions: officeSessions,
+              onOpen: (member, server) => openTeamMember(member, server, activeTab.groupId),
+            }}
+          />
+        ) : (
+          <ConnectionRequiredPanel title={title} onOpenConnection={openConnection} onClose={onClose} />
+        );
+    } else if (view === "changes") {
+      content = (
+        <ChangesPanel
+          key={activePaneBackend ?? "disconnected"}
+          sessionId={activePaneBackend ?? ""}
+          cwd={activePane ? paneCwds[activePane.id] : undefined}
+          onClose={onClose}
+        />
+      );
+    } else if (view === "sftp") {
+      content = !activeTab || !activePane || activeLocal ? (
+        <ConnectionRequiredPanel title={title} onOpenConnection={openConnection} onClose={onClose} />
+      ) : (
+        <SftpPanel
+          paneId={activePane.id}
+          tmuxSessionName={activePane.tmux?.name}
+          serverId={activePane.server.id}
+          key={activePaneBackend ?? "disconnected"}
+          sessionId={activePaneBackend ?? ""}
+          terminalCwd={paneCwds[activePane.id]}
+          onOpenPage={openPage}
+          onClose={onClose}
+        />
+      );
+    } else if (view === "tmux") {
+      content = !activeTab || !activePane ? (
+        <ConnectionRequiredPanel title={title} onOpenConnection={openConnection} onClose={onClose} />
+      ) : (
+        <TmuxPanel
+          key={activePaneBackend ?? "disconnected"}
+          sessionId={activePaneBackend ?? ""}
+          attachedId={activePane.tmux?.id}
+          teamGrouping={teamPluginEnabled}
+          reuseTabs={settings.reuseTmuxTabs !== false}
+          onReuseTabsChange={(enabled) => updateSettings({ ...settings, reuseTmuxTabs: enabled })}
+          onClose={onClose}
+          onAttach={(remote: TmuxSession, forceNew = false) => {
+            const existing =
+              !forceNew && settings.reuseTmuxTabs !== false
+                ? findTmuxTab(tabs, activePane.server, remote, activeTabId)
+                : null;
+            if (existing) {
+              setActiveTabId(existing.tab.id);
+              focusPane(existing.tab.id, existing.paneIndex);
+              if (existing.tab.groupId)
+                setConnectionGroups((previous) =>
+                  previous.map((group) =>
+                    group.id === existing.tab.groupId ? { ...group, collapsed: false } : group,
+                  ),
+                );
+              return;
+            }
+            connect(activePane.server, activeTab.groupId, {
+              id: remote.id,
+              created: remote.created,
+              name: remote.name,
+            });
+          }}
+        />
+      );
+    } else if (view === "forward") {
+      content = (
+        <ForwardPanel
+          sessionId={activePaneBackend ?? ""}
+          onClose={onClose}
+        />
+      );
+    }
+
+    return (
+      <PanelDock
+        kind={view}
+        side={side}
+        onSideChange={(next) => movePanelToSide(view, next)}
+      >
+        {content}
+      </PanelDock>
+    );
+  };
 
   return (
     <div className={`app${linuxTitleBar ? " has-linux-titlebar" : ""}`}>
@@ -1161,8 +1435,7 @@ export default function App() {
         </div>
       )}
       {rail("left")}
-      {panelLayout.connections.side === "left" && connectionsPanel &&
-        <div className="connections-dock connections-dock-left">{connectionsPanel}</div>}
+      {renderSideView("left")}
       <main className="main-area">
         {taskStates.some((task) => task.unread) && (
           <div className="task-reminder" role="status">
@@ -1264,10 +1537,6 @@ export default function App() {
         ) : (
           tabs.filter(t=>!hiddenTab(detached.entries,t.id)).map((t) => {
             const local = isLocalShell(t.panes[t.activePane].server);
-            const requestedPanel = sidePanels[t.id] ?? null;
-            const panel = requestedPanel && availablePanels.has(requestedPanel) &&
-              (!local || ["tmux", "tasks", "collaboration", "team", "adventure"].includes(requestedPanel))
-              ? requestedPanel : null;
             const activePaneBackend =
               backendIds[t.panes[t.activePane]?.id ?? ""] ?? null;
             const collaboration = t.id === activeTabId ? activeCollaboration : undefined;
@@ -1325,119 +1594,12 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                  {panel === "monitor" && (
-                    <PanelDock kind="monitor" side={panelLayout.monitor.side} onSideChange={next => movePanelToSide("monitor", next)}>
-                      <aside
-                        className="monitor-dock"
-                        id={"monitor-dock-" + t.id}
-                      />
-                    </PanelDock>
-                  )}
-                  {panel === "quota" && (
-                    <PanelDock kind="quota" side={panelLayout.quota.side} onSideChange={next => movePanelToSide("quota", next)}>
-                      <QuotaPanel
-                        servers={quotaServers}
-                        visible={t.id === activeTabId}
-                        quotaServerIds={settings.quotaServerIds}
-                        onQuotaServerIdsChange={(ids) => updateSettings({ ...settings, quotaServerIds: ids })}
-                        onClose={() => togglePanel(t.id, null)}
-                      />
-                    </PanelDock>
-                  )}
-                  {panel === "tasks" && (
-                    <PanelDock kind="tasks" side={panelLayout.tasks.side} onSideChange={next => movePanelToSide("tasks", next)}>
-                      <TasksPanel
-                        sessionId={activePaneBackend ?? undefined}
-                        serverName={t.panes[t.activePane]?.server.name}
-                        statusError={[aiSnapshots[t.panes[t.activePane]?.server.id]?.error, tmuxProgramSnapshots[t.panes[t.activePane]?.server.id]?.error].filter(Boolean).join("；")}
-                        onClose={() => togglePanel(t.id, null)}
-                        onSelect={selectTask}
-                      />
-                    </PanelDock>
-                  )}
-                  {panel === "adventure" && railAdventureAvailable && t.id === activeTabId && <PanelDock kind="adventure" side={panelLayout.adventure.side} onSideChange={next => movePanelToSide("adventure", next)}>
-                    <AdventurePanel service={teamService} servers={servers} sessions={officeSessions} avatarTheme={settings.teamAvatarTheme ?? "people"}
-                      onOpen={(member, server) => openTeamMember(member, server, t.groupId)}
-                      onClose={() => togglePanel(t.id, null)}/>
-                  </PanelDock>}
-                  {panel === "team" && t.id === activeTabId && railTeamAvailable && <PanelDock kind="team" side={panelLayout.team.side} onSideChange={next => movePanelToSide("team", next)}>
-                    <TeamPanel standaloneLookup={!teamService.url && hasTaskboardConfigured} onLookupScopeChange={onLookupScopeChange} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={desktopFeatures ? openOfficeWindow : undefined} teamWindowHost={desktopFeatures} key={`${t.panes[t.activePane].id}:${activePaneBackend}`} sessionId={activePaneBackend ?? ""} pane={t.panes[t.activePane]} profile={collaboration}
-                      focusMember={teamFocus?.paneId === t.panes[t.activePane].id ? teamFocus : undefined} onFocused={() => setTeamFocus(undefined)} taskLookup={paneTaskContext(t.panes[t.activePane])} onOpenTaskDetail={(project, code) => toggleTaskDetail(t.id, project, code)} onClose={()=>togglePanel(t.id,null)} navigation={{server:t.panes[t.activePane].server, servers, sessions:officeSessions, onOpen:(member, server)=>openTeamMember(member, server, t.groupId)}}/>
-                  </PanelDock>}
-                  {panel === "collaboration" && collaboration?.enabled && t.id === activeTabId && (
-                    <PanelDock kind="collaboration" side={panelLayout.collaboration.side} onSideChange={next => movePanelToSide("collaboration", next)}>
-                      <CollaborationPanel lookupPaneId={t.panes[t.activePane].id} onLookupScopeChange={onLookupScopeChange} key={`${activePaneBackend}:${collaborationKey(t.panes[t.activePane].server.id,collaboration)}`} sessionId={activePaneBackend ?? ""} profile={collaboration} taskLookup={paneTaskContext(t.panes[t.activePane])} onOpenTaskDetail={(project, code) => toggleTaskDetail(t.id, project, code)} onClose={()=>togglePanel(t.id,null)} officeSnapshot={officeSnapshot} officeVisible={officeMainVisible} onRoomOpenChange={setInlineRoomOpen} onPopOut={desktopFeatures ? openOfficeWindow : undefined} teamNavigation={{server:t.panes[t.activePane].server, servers, sessions:officeSessions, onOpen:(member, server)=>openTeamMember(member, server, t.groupId)}}/>
-                    </PanelDock>
-                  )}
-                  {panel === "changes" && (
-                    <PanelDock kind="changes" side={panelLayout.changes.side} onSideChange={next => movePanelToSide("changes", next)}>
-                      <ChangesPanel
-                        key={activePaneBackend ?? "disconnected"}
-                        sessionId={activePaneBackend ?? ""}
-                        cwd={paneCwds[t.panes[t.activePane]?.id ?? ""]}
-                        onClose={() => togglePanel(t.id, null)}
-                      />
-                    </PanelDock>
-                  )}
-                  {panel === "sftp" && (
-                    <PanelDock kind="sftp" side={panelLayout.sftp.side} onSideChange={next => movePanelToSide("sftp", next)}>
-                      <SftpPanel
-                        paneId={t.panes[t.activePane]?.id}
-                        tmuxSessionName={t.panes[t.activePane]?.tmux?.name}
-                        serverId={t.panes[t.activePane]?.server.id}
-                        key={activePaneBackend ?? "disconnected"}
-                        sessionId={activePaneBackend ?? ""}
-                        terminalCwd={paneCwds[t.panes[t.activePane]?.id ?? ""]}
-                        onOpenPage={openPage}
-                        onClose={() => togglePanel(t.id, null)}
-                      />
-                    </PanelDock>
-                  )}
-                  {panel === "tmux" && (
-                    <PanelDock kind="tmux" side={panelLayout.tmux.side} onSideChange={next => movePanelToSide("tmux", next)}>
-                      <TmuxPanel
-                        key={activePaneBackend ?? "disconnected"}
-                        sessionId={activePaneBackend ?? ""}
-                        attachedId={t.panes[t.activePane]?.tmux?.id}
-                        teamGrouping={teamPluginEnabled}
-                        reuseTabs={settings.reuseTmuxTabs !== false}
-                        onReuseTabsChange={(enabled) => updateSettings({ ...settings, reuseTmuxTabs: enabled })}
-                        onClose={() => togglePanel(t.id, null)}
-                        onAttach={(remote: TmuxSession, forceNew = false) => {
-                          const existing = !forceNew && settings.reuseTmuxTabs !== false
-                            ? findTmuxTab(tabs, t.panes[t.activePane].server, remote, activeTabId)
-                            : null;
-                          if (existing) {
-                            setActiveTabId(existing.tab.id);
-                            focusPane(existing.tab.id, existing.paneIndex);
-                            if (existing.tab.groupId) setConnectionGroups((previous) => previous.map((group) =>
-                              group.id === existing.tab.groupId ? { ...group, collapsed: false } : group,
-                            ));
-                            return;
-                          }
-                          connect(t.panes[t.activePane].server, t.groupId, {
-                            id: remote.id,
-                            created: remote.created,
-                            name: remote.name,
-                          });
-                        }}
-                      />
-                    </PanelDock>
-                  )}
-                  {panel === "forward" && (
-                    <PanelDock kind="forward" side={panelLayout.forward.side} onSideChange={next => movePanelToSide("forward", next)}>
-                      <ForwardPanel
-                        sessionId={activePaneBackend ?? ""}
-                        onClose={() => togglePanel(t.id, null)}
-                      />
-                    </PanelDock>
-                  )}
                 </div>
                 {!local && <MonitorBar
                   backendId={activePaneBackend}
-                  detailsOpen={panel === "monitor"}
-                  onDetailsToggle={() => togglePanel(t.id, "monitor")}
-                  targetId={"monitor-dock-" + t.id}
+                  detailsOpen={isViewOpen("monitor") && t.id === activeTabId}
+                  onDetailsToggle={() => toggleView("monitor")}
+                  targetId={`monitor-dock-${t.id}-${panelLayout.monitor.side}`}
                   center={t.id === activeTabId && teamPluginEnabled && (serviceTeamsEnabled || hasTaskboardConfigured) ? <PaneMemberStatus
                     pane={t.panes[t.activePane]}
                     profile={collaboration}
@@ -1445,7 +1607,7 @@ export default function App() {
                     onOpenTask={task => setStatusTask(previous => ({ tabId: t.id, ...task, seq: (previous?.seq ?? 0) + 1 }))}
                     onOpenMember={member => {
                       setTeamFocus(previous => ({ paneId: t.panes[t.activePane].id, ...member, seq: (previous?.seq ?? 0) + 1 }));
-                      setSidePanels(previous => ({ ...previous, [t.id]: "team" }));
+                      openView("team");
                     }}
                   /> : undefined}
                 />}
@@ -1454,11 +1616,8 @@ export default function App() {
           })
         )}
       </main>
-      <div className="right-rail-slot">
-        {rail("right")}
-        {panelLayout.connections.side === "right" && connectionsPanel &&
-          <div className={`connections-dock connections-dock-right`}>{connectionsPanel}</div>}
-      </div>
+      {renderSideView("right")}
+      {rail("right")}
       {pageMenu && (() => {
         const page = webPages.find(item => item.id === pageMenu.pageId);
         if (!page) return null;
