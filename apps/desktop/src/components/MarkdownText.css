@@ -1,5 +1,7 @@
-/* 紧凑 Markdown：保留源码里的单个换行（react-markdown 生成 "\n" 软换行文本节点），靠 pre-wrap 显示为换行。 */
-.md-text{white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere;min-width:0}
+/* 紧凑 Markdown：只在行内文本容器上保留单换行（react-markdown 生成 "\n" 软换行文本节点），
+   容器本身用默认 white-space，块元素之间的 "\n" 才会被正常折叠，不会多出空行。 */
+.md-text{line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.md-text p,.md-text li,.md-text td,.md-text th{white-space:pre-wrap}
 .md-text>:first-child{margin-top:0}
 .md-text>:last-child{margin-bottom:0}
 .md-text p{margin:0 0 .35em}

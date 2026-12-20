@@ -9,6 +9,7 @@ vi.mock("../src/lib/openExternalHttpUrl", () => ({ openExternalHttpUrl: openExte
 import TaskCard from "../src/components/TaskCard";
 
 const css = readFileSync(`${process.cwd()}/src/components/TaskLookup.css`, "utf8");
+const markdownCss = readFileSync(`${process.cwd()}/src/components/MarkdownText.css`, "utf8");
 const source = boardSource({ ...defaultLookupSettings(), boardUrl: "http://board.test:8091" })!;
 
 const card = (summary: string, acceptance: string): TaskCardData => ({
@@ -66,4 +67,23 @@ it("keeps acceptance collapsed by default, expands and collapses again", () => {
   fireEvent.click(within(article).getByRole("button", { name: "收起" }));
   expect(text.classList.contains("is-collapsed")).toBe(true);
   expect(css).not.toMatch(/\.tb-card-summary,.tb-card-acceptance\{[^}]*white-space:pre-wrap/);
+});
+
+it("keeps single line breaks inside paragraphs/list items without preserving inter-block whitespace", () => {
+  const style = document.createElement("style");
+  style.textContent = markdownCss;
+  document.head.append(style);
+  try {
+    render(<TaskCard card={card("", "- a\n- b\n\n段落一\n第二行")} source={source}/>);
+    const root = screen.getByRole("article").querySelector(".tb-card-acceptance .md-text") as HTMLElement;
+    expect(getComputedStyle(root).whiteSpace).not.toBe("pre-wrap");
+    const items = Array.from(root.querySelectorAll("ul > li"));
+    expect(items.map(li => li.textContent)).toEqual(["a", "b"]);
+    expect(getComputedStyle(items[0]).whiteSpace).toBe("pre-wrap");
+    const paragraphs = Array.from(root.querySelectorAll("p"));
+    expect(paragraphs.some(p => p.textContent === "段落一\n第二行")).toBe(true);
+    expect(paragraphs.every(p => getComputedStyle(p).whiteSpace === "pre-wrap")).toBe(true);
+  } finally {
+    style.remove();
+  }
 });
