@@ -1,23 +1,22 @@
 import { useState, type DragEvent } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { Button } from "./ui/button";
+import { IconSettings } from "./Icons";
 import PanelIcon from "./PanelIcon";
 import type { PanelDefinition, PanelId, PanelSide } from "../lib/sidePanelLayout";
 import "./IconRail.css";
 
 /** One generic icon rail; both sides use it and panels keep their contents untouched. */
-export default function IconRail({side, items, active, onSelect, onMove}: {
+export default function IconRail({side, items, active, onSelect, onMove, onOpenSettings}: {
   side: PanelSide;
   items: PanelDefinition[];
   active: string | null;
   onSelect: (id: PanelId) => void;
   onMove: (id: PanelId, side: PanelSide, index: number) => void;
+  onOpenSettings?: () => void;
 }) {
   const [dragging, setDragging] = useState<PanelId | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
-  const actionLabel = (item: PanelDefinition) => item.id === "connections"
-    ? (active === "connections" ? "隐藏连接面板" : "显示连接面板")
-    : item.label;
   const end = () => { setDragging(null); setDropIndex(null); };
   const indexAt = (event: DragEvent<HTMLElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-panel-icon]")];
@@ -51,7 +50,7 @@ export default function IconRail({side, items, active, onSelect, onMove}: {
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-sm" data-panel-icon={item.id}
                 className={active === item.id ? "active" : ""} aria-pressed={active === item.id}
-                aria-label={item.label} title={actionLabel(item)}
+                aria-label={item.label} title={item.label}
                 draggable onDragStart={event => {
                   setDragging(item.id);
                   event.dataTransfer.effectAllowed = "move";
@@ -61,10 +60,22 @@ export default function IconRail({side, items, active, onSelect, onMove}: {
                 <PanelIcon id={item.id}/>
               </Button>
             </TooltipTrigger>
-            <TooltipContent side={side === "right" ? "left" : "right"} sideOffset={10}>{actionLabel(item)}</TooltipContent>
+            <TooltipContent side={side === "right" ? "left" : "right"} sideOffset={10}>{item.label}</TooltipContent>
           </Tooltip>
         </div>
       ))}
+      {onOpenSettings && (
+        <div className="icon-rail-footer">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="设置" title="设置" onClick={onOpenSettings}>
+                <IconSettings size={17}/>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side={side === "right" ? "left" : "right"} sideOffset={10}>设置</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
     </nav>
   </TooltipProvider>;
 }

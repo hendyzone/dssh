@@ -79,9 +79,10 @@ export function visiblePanels(layout: PanelLayout): PanelDefinition[] {
   return PANEL_DEFINITIONS.filter(item => !layout[item.id].hidden);
 }
 
-/** Never leave the rails empty: the last visible panel stays visible. */
+/** Connections is always visible so the user can always open a connection or reach settings. */
 export function ensureVisible(layout: PanelLayout): PanelLayout {
-  if (visiblePanels(layout).length > 0) return layout;
+  const needsConnections = layout.connections?.hidden;
+  if (!needsConnections && visiblePanels(layout).length > 0) return layout;
   const fallback = PANEL_DEFINITIONS.find(item => item.id === "connections") ?? PANEL_DEFINITIONS[0];
   const next = cloneLayout(layout);
   next[fallback.id].hidden = false;
@@ -93,7 +94,7 @@ export function cloneLayout(layout: PanelLayout): PanelLayout {
 }
 
 export const canHidePanel = (layout: PanelLayout, id: string): boolean =>
-  !visiblePanels(layout).every(item => item.id === id);
+  id !== "connections" && !visiblePanels(layout).every(item => item.id === id);
 
 export function setPanelHidden(layout: PanelLayout, id: string, hidden: boolean): PanelLayout {
   if (!DEFINITION.has(id as PanelId)) return layout;

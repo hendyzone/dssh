@@ -676,7 +676,6 @@ it("keeps the server list as a rail panel and moves it to the other rail by drag
 });
 
 it.each(["left", "right"])("shares one connection-panel visibility state on the %s side", async side => {
-  localStorage.setItem("dssh.sidebar.collapsed", "true");
   const view = render(<App/>);
   await act(async () => {});
   if (side === "right") {
@@ -690,12 +689,15 @@ it.each(["left", "right"])("shares one connection-panel visibility state on the 
   const rail = view.container.querySelector('[data-panel-icon="connections"]') as HTMLButtonElement;
   expect(rail.closest(`.icon-rail-${side}`)).toBeTruthy();
   expect(view.container.querySelector(".sidebar-collapsed")).toBeNull();
+  expect(rail.title).toBe(rail.getAttribute("aria-label"));
   fireEvent.click(view.container.querySelector('.sidebar-hide-toggle')!);
   expect(view.container.querySelector(".sidebar")).toBeNull();
   expect(view.container.querySelectorAll('[data-panel-icon="connections"]')).toHaveLength(1);
-  expect(rail.title).toBe("显示连接面板");
+  expect(rail.getAttribute("aria-pressed")).toBe("false");
+  expect(JSON.parse(localStorage.getItem("dssh.side-views.v1")!)[side]).toBeNull();
   fireEvent.click(rail);
   expect(view.container.querySelectorAll(".sidebar")).toHaveLength(1);
+  expect(rail.getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(rail);
   expect(view.container.querySelector(".sidebar")).toBeNull();
   view.unmount();
