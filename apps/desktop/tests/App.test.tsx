@@ -742,7 +742,7 @@ it.each([false,true])("Adventure team button opens the team view on its side and
   const view=render(<App/>);await act(async()=>{});
   expect(screen.queryByRole("button",{name:"关闭团队"})).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:"冒险团"}));
-  fireEvent.click(screen.getByRole("button",{name:"查看 beta 团队"}));
+  fireEvent.click(screen.getByRole("button",{name:"打开 beta 的 Lead 会话和团队"}));
   await waitFor(()=>expect(screen.getByText("团队 · beta")).toBeTruthy());
   const teamPanel=view.container.querySelector(".panel-dock-right .collaboration-panel");
   expect(teamPanel).toBeTruthy();
@@ -793,13 +793,183 @@ it("Adventure team button targets the pinned team panel without unpinning when t
   await act(async () => {});
   expect(screen.getByText("团队 · alpha")).toBeTruthy();
 
-  // Open Adventure and click "查看 gamma 团队" -> targets pinned team panel without unpinning
+  // Open Adventure and click "打开 gamma 的 Lead 会话和团队" -> switches to the Lead's
+  // session and repoints the pin to it without unpinning.
   fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
-  fireEvent.click(screen.getByRole("button", { name: "查看 gamma 团队" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开 gamma 的 Lead 会话和团队" }));
   await waitFor(() => expect(screen.getByText("团队 · gamma")).toBeTruthy());
   expect((screen.getByLabelText("团队项目") as HTMLSelectElement).value).toBe("gamma");
   expect(screen.getByRole("button", { name: "取消固定" }).getAttribute("aria-pressed")).toBe("true");
+  const opened = loadWorkspace(servers);
+  const active = opened.tabs.find(tab => tab.id === opened.activeTabId)!;
+  expect(active.panes[active.activePane].tmux).toMatchObject(gammaLead.tmux);
   await waitFor(() => expect(document.activeElement?.getAttribute("data-member-key")).toBe("gamma-lead@example.invalid"));
+  // Switching away keeps the team panel on the Lead's newly opened session (pin was repointed).
+  const tabsNow = view.container.querySelectorAll(".tab");
+  fireEvent.click(tabsNow[0]);
+  await act(async () => {});
+  expect(screen.getByText("团队 · gamma")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "取消固定" }).getAttribute("aria-pressed")).toBe("true");
+  view.unmount();
+});
+
+it("Adventure team button switches to an already-open Lead tab, activates its pane and focuses that project", async () => {
+  localStorage.clear();
+  terminalMock.connected = true;
+  const servers = await loadServers(), server = servers[0];
+  const tmuxFor = (id: string, created: number) => ({ id, created, name: `${id}-lead` });
+  const alphaLead = {
+    project: "alpha", email: "alpha-lead@example.invalid", role: "Lead",
+    host: server.host, port: server.port, username: server.username, workdir: "/work/alpha", tmux: tmuxFor("$71", 71),
+  };
+  teamServiceMock.url = "https://team.example.invalid/api/v1";
+  teamServiceMock.projects = ["alpha"];
+  teamServiceMock.snapshots = {
+    alpha: { project: "alpha", seq: 1, lseq: 1, members: [alphaLead], ai: {}, live: {}, machines: {}, offline: false, status: "online", identity: "alpha" },
+  } as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "agent_sessions") return { sessions: [] } as never;
+    if (command === "collaboration_worktree") return alphaLead.workdir as never;
+    return [] as never;
+  });
+  saveWorkspace({
+    tabs: [
+      { id: "start", activePane: 0, panes: [{ id: "start-pane", server }] },
+      { id: "lead-tab", activePane: 0, panes: [{ id: "lead-other-pane", server, tmux: tmuxFor("$70", 70) }, { id: "lead-pane", server, tmux: alphaLead.tmux }] },
+    ],
+    activeTabId: "start",
+    groups: [],
+    cwds: {},
+  });
+  const view = render(<App />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开 alpha 的 Lead 会话和团队" }));
+  await waitFor(() => expect(screen.getByText("团队 · alpha")).toBeTruthy());
+  await waitFor(() => {
+    const workspace = loadWorkspace(servers);
+    expect(workspace.activeTabId).toBe("lead-tab");
+    expect(workspace.tabs.find(tab => tab.id === "lead-tab")?.activePane).toBe(1);
+  });
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  expect((screen.getByLabelText("团队项目") as HTMLSelectElement).value).toBe("alpha");
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-member-key")).toBe("alpha-lead@example.invalid"));
+  view.unmount();
+});
+
+it("Adventure team button opens a new Lead tab when absent and locates the team panel on the new pane", async () => {
+  localStorage.clear();
+  terminalMock.connected = true;
+  const servers = await loadServers(), server = servers[0];
+  const tmuxFor = (id: string, created: number) => ({ id, created, name: `${id}-lead` });
+  const betaLead = {
+    project: "beta", email: "beta-lead@example.invalid", role: "Lead",
+    host: server.host, port: server.port, username: server.username, workdir: "/work/beta", tmux: tmuxFor("$72", 72),
+  };
+  teamServiceMock.url = "https://team.example.invalid/api/v1";
+  teamServiceMock.projects = ["beta"];
+  teamServiceMock.snapshots = {
+    beta: { project: "beta", seq: 1, lseq: 1, members: [betaLead], ai: {}, live: {}, machines: {}, offline: false, status: "online", identity: "beta" },
+  } as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command => command === "agent_sessions" ? { sessions: [] } as never : [] as never);
+  saveWorkspace({
+    tabs: [{ id: "start", activePane: 0, panes: [{ id: "start-pane", server }] }],
+    activeTabId: "start",
+    groups: [],
+    cwds: {},
+  });
+  const view = render(<App />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开 beta 的 Lead 会话和团队" }));
+  await waitFor(() => expect(screen.getByText("团队 · beta")).toBeTruthy());
+  await waitFor(() => {
+    const workspace = loadWorkspace(servers);
+    expect(workspace.tabs).toHaveLength(2);
+    const active = workspace.tabs.find(tab => tab.id === workspace.activeTabId)!;
+    expect(active.id).not.toBe("start");
+    expect(active.panes[active.activePane]).toMatchObject({ server, tmux: betaLead.tmux, tmuxWorkdir: betaLead.workdir });
+  });
+  expect((screen.getByLabelText("团队项目") as HTMLSelectElement).value).toBe("beta");
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-member-key")).toBe("beta-lead@example.invalid"));
+  view.unmount();
+});
+
+it("Adventure team button reports open errors on the Lead card and stays in Adventure without opening team", async () => {
+  localStorage.clear();
+  terminalMock.connected = true;
+  const servers = await loadServers(), server = servers[0];
+  const alphaLead = {
+    project: "alpha", email: "alpha-lead@example.invalid", role: "Lead",
+    host: server.host, port: server.port, username: server.username, workdir: "/work/alpha",
+    tmux: { id: "$73", created: 73, name: "alpha-lead" },
+  };
+  teamServiceMock.url = "https://team.example.invalid/api/v1";
+  teamServiceMock.projects = ["alpha"];
+  teamServiceMock.snapshots = {
+    alpha: { project: "alpha", seq: 1, lseq: 1, members: [alphaLead], ai: {}, live: {}, machines: {}, offline: false, status: "online", identity: "alpha" },
+  } as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "agent_sessions") return { sessions: [] } as never;
+    if (command === "collaboration_worktree") return "/work/moved" as never;
+    return [] as never;
+  });
+  saveWorkspace({
+    tabs: [
+      { id: "start", activePane: 0, panes: [{ id: "start-pane", server }] },
+      { id: "lead-tab", activePane: 0, panes: [{ id: "lead-pane", server, tmux: alphaLead.tmux }] },
+    ],
+    activeTabId: "start",
+    groups: [],
+    cwds: {},
+  });
+  const view = render(<App />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开 alpha 的 Lead 会话和团队" }));
+  const alphaCard = screen.getByRole("region", { name: "alpha" });
+  await waitFor(() => expect(within(alphaCard).getByRole("alert").textContent).toContain("成员工作区已变化，请更新成员位置。"));
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(document.querySelector(".app > [role=alert]")).toBeNull();
+  expect(screen.getByRole("complementary", { name: "冒险团" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "关闭团队" })).toBeNull();
+  expect(screen.queryByLabelText("团队项目")).toBeNull();
+  expect(loadWorkspace(servers).activeTabId).toBe("start");
+  view.unmount();
+});
+
+it("Adventure arrow button still opens only the Lead terminal without opening the team view", async () => {
+  localStorage.clear();
+  terminalMock.connected = true;
+  const servers = await loadServers(), server = servers[0];
+  const alphaLead = {
+    project: "alpha", email: "alpha-lead@example.invalid", role: "Lead",
+    host: server.host, port: server.port, username: server.username, workdir: "/work/alpha",
+    tmux: { id: "$74", created: 74, name: "alpha-lead" },
+  };
+  teamServiceMock.url = "https://team.example.invalid/api/v1";
+  teamServiceMock.projects = ["alpha"];
+  teamServiceMock.snapshots = {
+    alpha: { project: "alpha", seq: 1, lseq: 1, members: [alphaLead], ai: {}, live: {}, machines: {}, offline: false, status: "online", identity: "alpha" },
+  } as typeof teamServiceMock.snapshots;
+  vi.mocked(invoke).mockImplementation(async command => command === "agent_sessions" ? { sessions: [] } as never : [] as never);
+  saveWorkspace({
+    tabs: [{ id: "start", activePane: 0, panes: [{ id: "start-pane", server }] }],
+    activeTabId: "start",
+    groups: [],
+    cwds: {},
+  });
+  const view = render(<App />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "冒险团" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开 Lead · alpha · alpha-lead" }));
+  await waitFor(() => {
+    const workspace = loadWorkspace(servers);
+    expect(workspace.tabs).toHaveLength(2);
+    const active = workspace.tabs.find(tab => tab.id === workspace.activeTabId)!;
+    expect(active.id).not.toBe("start");
+  });
+  expect(screen.queryByRole("button", { name: "关闭团队" })).toBeNull();
   view.unmount();
 });
 

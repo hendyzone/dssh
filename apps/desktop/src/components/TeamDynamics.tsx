@@ -109,7 +109,7 @@ export default function TeamDynamics({sessionId,profile,navigation,members:roste
     const sessions=[...(navigation.sessions??[]),{pane:{server:navigation.server},backendId:sessionId}];
     return memberConnection(member,navigation.servers,sessions);
   };
-  const perform=async(action:()=>Promise<void>)=>{
+  const perform=async(action:()=>Promise<unknown>)=>{
     if(running.current)return;
     running.current=true;setBusy(true);setNotice("");
     try{await action();}catch(e){if(alive.current)setNotice(e instanceof Error?e.message:String(e));}

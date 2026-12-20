@@ -19,8 +19,8 @@ interface Props {
   servers: ServerEntry[];
   sessions: CollaborationSession[];
   avatarTheme?: TeamAvatarTheme;
-  onOpen: (member: TeamMember, server: ServerEntry) => Promise<void>;
-  onViewTeam?: (project: string, member: TeamMember) => void;
+  onOpen: (member: TeamMember, server: ServerEntry) => Promise<unknown>;
+  onViewTeam?: (project: string, member: TeamMember) => Promise<void> | void;
   onClose: () => void;
 }
 const priority: Record<string, number> = { bad: 0, warn: 1, wait: 2, run: 3, idle: 4 };
@@ -67,14 +67,16 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
     return { project, projectTitle: projectDisplayName(project, aliases, service), aliased: !!aliases[project], leads, empty, rank: Math.min(6, ...leads.map(lead => priority[lead.status.tone] ?? 5)) };
   }).sort((a, b) => a.rank - b.rank || a.project.localeCompare(b.project));
 
-  const open = async (key: string, member: TeamMember, server: ServerEntry) => {
+  const run = async (key: string, action: () => Promise<unknown> | unknown) => {
     if (pending[key]) return;
     setPending(previous => ({ ...previous, [key]: true }));
     setErrors(previous => ({ ...previous, [key]: "" }));
-    try { await onOpen(member, server); }
+    try { await action(); }
     catch (error) { setErrors(previous => ({ ...previous, [key]: String(error instanceof Error ? error.message : error) })); }
     finally { setPending(previous => ({ ...previous, [key]: false })); }
   };
+  const open = (key: string, member: TeamMember, server: ServerEntry) => run(key, () => onOpen(member, server));
+  const openTeam = (key: string, project: string, member: TeamMember) => run(key, () => onViewTeam?.(project, member));
 
   return <aside className="adventure-panel team-dynamics" aria-label="冒险团">
     <header data-panel-drag-handle tabIndex={0}>
@@ -118,8 +120,8 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
                   </small>
                 </span>
                 <span className={`adventure-status is-${status.tone}`}>{pending[key] ? "正在打开…" : status.label}</span>
-                <button className="adventure-team" aria-label={`查看 ${projectTitle} 团队`} title={`查看 ${projectTitle} 团队`}
-                  onClick={() => onViewTeam?.(project, member)}>
+                <button className="adventure-team" aria-label={`打开 ${projectTitle} 的 Lead 会话和团队`} title={`打开 ${projectTitle} 的 Lead 会话和团队`}
+                  onClick={() => void openTeam(key, project, member)}>
                   <Users size={14} aria-hidden="true"/>
                 </button>
                 <button className="adventure-open" disabled={!server || pending[key]} aria-label={`打开 Lead · ${project} · ${display.title}`}
