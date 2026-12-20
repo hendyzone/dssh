@@ -1,4 +1,4 @@
-import type { ThemePreset } from "./themes";
+import { THEMES, type ThemePreset } from "./themes";
 
 // Palette references and adaptation notes: docs/themes.md.
 type Colors = [string, string, string, string, string, string];
@@ -208,6 +208,148 @@ const ink = preset(
   ["#f08088", "#8ed4a1", "#e7c779", "#83b3f5", "#bda0eb", "#80d0db"],
 );
 
+const nordLight = preset(
+  "hybrid-nord-light",
+  "Nord Light",
+  "雪原浅灰蓝面板",
+  "light",
+  "#eceff4",
+  "#e5e9f0",
+  "#2e3440",
+  "#4c566a",
+  "#d8dee9",
+  ["#bf616a", "#a3be8c", "#ebcb8b", "#5e81ac", "#b48ead", "#88c0d0"],
+);
+const catppuccinMacchiato = preset(
+  "hybrid-catppuccin-dark",
+  "Macchiato",
+  "Catppuccin Macchiato 终端",
+  "dark",
+  "#24273a",
+  "#1e2030",
+  "#cad3f5",
+  "#a5adcb",
+  "#494d64",
+  ["#ed8796", "#a6da95", "#eed49f", "#8aadf4", "#f5bde6", "#8bd5ca"],
+);
+const rosePineDawn = preset(
+  "hybrid-rose-pine-light",
+  "Rosé Pine Dawn",
+  "Dawn 暖米面板",
+  "light",
+  "#faf4ed",
+  "#f2e9e1",
+  "#575279",
+  "#797593",
+  "#dfdad9",
+  ["#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e"],
+);
+const rosePineMoon = preset(
+  "hybrid-rose-pine-dark",
+  "Rosé Pine Moon",
+  "Moon 终端",
+  "dark",
+  "#232136",
+  "#2a273f",
+  "#e0def4",
+  "#908caa",
+  "#44415a",
+  ["#eb6f92", "#3e8fb0", "#f6c177", "#9ccfd8", "#c4a7e7", "#ea9a97"],
+);
+const githubLight = preset(
+  "hybrid-github-light",
+  "GitHub Light",
+  "GitHub 浅色面板",
+  "light",
+  "#f6f8fa",
+  "#eaeef2",
+  "#1f2328",
+  "#59636e",
+  "#d1d9e0",
+  ["#cf222e", "#1a7f37", "#9a6700", "#0969da", "#8250df", "#1b7c83"],
+);
+const githubDarkDimmed = preset(
+  "hybrid-github-dark",
+  "GitHub Dark Dimmed",
+  "Dark Dimmed 终端",
+  "dark",
+  "#22272e",
+  "#2d333b",
+  "#adbac7",
+  "#768390",
+  "#444c56",
+  ["#f47067", "#57ab5a", "#c69026", "#539bf5", "#b083f0", "#39c5cf"],
+);
+const studioPanel = preset(
+  "hybrid-blue-panel",
+  "Studio Panel",
+  "浅灰工具面板",
+  "light",
+  "#f5f6f8",
+  "#eceef1",
+  "#24292f",
+  "#57606a",
+  "#d0d7de",
+  ["#b42332", "#1a7431", "#846000", "#0969da", "#8250df", "#087e8b"],
+);
+const studioTerminal = preset(
+  "hybrid-blue-terminal",
+  "Studio Terminal",
+  "柔和 One Dark 终端",
+  "dark",
+  "#21252b",
+  "#282c34",
+  "#abb2bf",
+  "#9da5b4",
+  "#3e4452",
+  ["#e05561", "#8cc265", "#d18f52", "#4aa5f0", "#c162de", "#42b3c2"],
+);
+Object.assign(studioTerminal.term, {
+  white: "#d7dae0",
+  brightBlack: "#4f5666",
+  brightRed: "#ff616e",
+  brightGreen: "#a5e075",
+  brightYellow: "#f0a45d",
+  brightBlue: "#4dc4ff",
+  brightMagenta: "#de73ff",
+  brightCyan: "#4cd1e0",
+  brightWhite: "#e6e6e6",
+});
+// Paper Night 的面板沿用 Solarized 暖纸底色，略提亮以满足对比度下限。
+const solarPaperPanel = {
+  ...solarLight,
+  ui: { ...solarLight.ui, panel: "#f2ecdc", panelAlt: "#f2ecdc" },
+};
+function lazyBase(id: string): () => ThemePreset {
+  return () => {
+    const theme = THEMES.find((t) => t.id === id);
+    if (!theme) throw new Error(`base theme not found: ${id}`);
+    return theme;
+  };
+}
+function mixedFrom(
+  id: string,
+  name: string,
+  description: string,
+  ui: ThemePreset | (() => ThemePreset),
+  terminal: ThemePreset | (() => ThemePreset),
+  accent: string,
+): ThemePreset {
+  const resolve = (value: ThemePreset | (() => ThemePreset)) =>
+    typeof value === "function" ? value() : value;
+  return {
+    id,
+    name,
+    description,
+    category: "mixed",
+    get ui() {
+      return { ...resolve(ui).ui, accent };
+    },
+    get term() {
+      return { ...resolve(terminal).term };
+    },
+  };
+}
 function mixed(
   id: string,
   name: string,
@@ -248,16 +390,16 @@ export const EXTRA_THEMES: ThemePreset[] = [
   mixed(
     "hybrid-blue",
     "Studio · 蓝白工作台",
-    "浅灰工具面板＋One Dark 终端",
-    graphiteLight,
-    oneDark,
+    "浅灰工具面板＋柔和 One Dark 终端",
+    studioPanel,
+    studioTerminal,
     "#2563eb",
   ),
   mixed(
     "hybrid-paper",
     "Paper Night · 暖纸夜色",
     "暖纸工具面板＋深青终端",
-    solarLight,
+    solarPaperPanel,
     solarDark,
     "#267d84",
   ),
@@ -268,5 +410,37 @@ export const EXTRA_THEMES: ThemePreset[] = [
     roseLight,
     dracula,
     "#8a527c",
+  ),
+  mixedFrom(
+    "hybrid-nord",
+    "Nord 雪原",
+    "雪原浅灰蓝面板＋Nord 深蓝灰终端",
+    nordLight,
+    lazyBase("nord"),
+    "#5e81ac",
+  ),
+  mixedFrom(
+    "hybrid-catppuccin",
+    "Catppuccin · 奶霜夜",
+    "Latte 奶白面板＋Macchiato 终端",
+    lazyBase("catppuccin-latte"),
+    catppuccinMacchiato,
+    "#8839ef",
+  ),
+  mixedFrom(
+    "hybrid-rose-pine",
+    "Rosé Pine · 晨昏",
+    "Dawn 暖米面板＋Moon 终端",
+    rosePineDawn,
+    rosePineMoon,
+    "#286983",
+  ),
+  mixedFrom(
+    "hybrid-github",
+    "GitHub · 柔夜",
+    "GitHub 浅色面板＋Dark Dimmed 终端",
+    githubLight,
+    githubDarkDimmed,
+    "#0969da",
   ),
 ];

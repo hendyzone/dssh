@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 it("preserves legacy themes and applies separate UI and terminal palettes", () => {
   expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length);
-  expect(THEMES).toHaveLength(22);
+  expect(THEMES).toHaveLength(26);
   expect(getTheme("nord").id).toBe("nord");
   expect(getTheme("unknown").id).toBe("nord");
   const mixed = getTheme("hybrid-emerald");
@@ -38,7 +38,7 @@ it("filters mixed themes, searches by name and selects a preset", () => {
   expect(
     container.querySelectorAll(".theme-card").length ||
       document.querySelectorAll(".theme-card").length,
-  ).toBe(4);
+  ).toBe(8);
   fireEvent.click(screen.getByRole("button", { name: /Emerald · 翡翠工作台/ }));
   expect(onChange).toHaveBeenCalledWith(
     expect.objectContaining({ themeId: "hybrid-emerald" }),
