@@ -166,14 +166,18 @@ def http(url, headers, timeout=None):
 
 
 def ts(v):
-    """Any time representation -> local "MM-DD HH:MM"."""
+    """Any time representation -> local "MM-DD HH:MM UTC±H" (zone kept: hosts differ, readers compare across them)."""
     if v in (None, "", 0):
         return None
     if isinstance(v, (int, float)):
         d = datetime.fromtimestamp(v / 1000 if v > 1e12 else v, timezone.utc)
     else:
         d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    return d.astimezone().strftime("%m-%d %H:%M")
+    d = d.astimezone()
+    minutes = int(d.utcoffset().total_seconds() // 60)
+    zone = "UTC" if minutes == 0 else "UTC%s%d%s" % ("+" if minutes > 0 else "-", abs(minutes) // 60,
+                                                      ":%02d" % (abs(minutes) % 60) if minutes % 60 else "")
+    return d.strftime("%m-%d %H:%M ") + zone
 
 
 def _pct(used, limit):
