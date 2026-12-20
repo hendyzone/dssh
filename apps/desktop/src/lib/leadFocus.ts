@@ -15,6 +15,43 @@ import type { TeamMember } from "./teamMembers";
 export const LEAD_FOCUS_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const LEAD_FOCUS_GROUP_LIMIT = 5;
 export const LEAD_FOCUS_ACTIVITIES_LIMIT = 100;
+export const LEAD_FOCUS_COLLAPSED_KEY = "dssh.lead-focus.collapsed.v1";
+export const LEAD_FOCUS_COLLAPSED_EVENT = "dssh-lead-focus-collapsed-changed";
+
+export function loadLeadFocusCollapsed(): boolean {
+  try {
+    return localStorage.getItem(LEAD_FOCUS_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveLeadFocusCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(LEAD_FOCUS_COLLAPSED_KEY, collapsed ? "true" : "false");
+    window.dispatchEvent(new Event(LEAD_FOCUS_COLLAPSED_EVENT));
+  } catch {
+    /* Read-only storage still toggles in-memory state. */
+  }
+}
+
+export function useLeadFocusCollapsed(): [boolean, (next: boolean) => void] {
+  const [collapsed, setCollapsedState] = useState(loadLeadFocusCollapsed);
+  useEffect(() => {
+    const sync = () => setCollapsedState(loadLeadFocusCollapsed());
+    window.addEventListener(LEAD_FOCUS_COLLAPSED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(LEAD_FOCUS_COLLAPSED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  const setCollapsed = (next: boolean) => {
+    setCollapsedState(next);
+    saveLeadFocusCollapsed(next);
+  };
+  return [collapsed, setCollapsed];
+}
 
 export interface BoardActivity {
   created_at: string;
@@ -192,7 +229,35 @@ export function computeLeadFocus(input: {
     taskMap.set(`${task.project}/${task.code}`, task);
   }
 
-  // 1. 最近在推：近 24 小时内 actor 为本团队 Lead 的 task 类操作涉及的未完成卡，按最近操作倒序。
+  // 跨组去重优先级：等你 > 等 Lead > 最近在推。
+  const claimed = new Set<string>();
+
+  // 1. 等你：needs_human 存在且未回答（无 answered_at）、asked_by 为本团队 Lead 的卡。
+  const waitingYouItems: LeadFocusItem[] = [];
+  for (const task of tasks) {
+    const nh = task.needs_human;
+    if (!nh || nh.answered_at.trim() || !leadActorSet.has(normalizeActor(nh.asked_by))) continue;
+    const key = `${task.project}/${task.code}`;
+    if (claimed.has(key)) continue;
+    claimed.add(key);
+    const askedTs = Date.parse(nh.asked_at);
+    const updatedTs = Date.parse(task.updated_at);
+    const ts = !Number.isNaN(askedTs) ? askedTs : (!Number.isNaN(updatedTs) ? updatedTs : 0);
+    waitingYouItems.push({ project: task.project, code: task.code, title: task.title, timestamp: ts });
+  }
+
+  // 2. 等 Lead：status_key 为 review 的卡（排除已在「等你」的卡）。
+  const reviewItems: LeadFocusItem[] = [];
+  for (const task of tasks) {
+    if (task.status_key !== "review") continue;
+    const key = `${task.project}/${task.code}`;
+    if (claimed.has(key)) continue;
+    claimed.add(key);
+    const ts = Date.parse(task.updated_at);
+    reviewItems.push({ project: task.project, code: task.code, title: task.title, timestamp: Number.isNaN(ts) ? 0 : ts });
+  }
+
+  // 3. 最近在推：近 24 小时内 actor 为本团队 Lead 的 task 类操作涉及的未完成卡（排除前两组已收录的卡），按最近操作倒序。
   const recentMap = new Map<string, LeadFocusItem>();
   for (const [project, activities] of Object.entries(activitiesByProject)) {
     for (const act of activities) {
@@ -201,31 +266,13 @@ export function computeLeadFocus(input: {
       const at = Date.parse(act.created_at);
       if (Number.isNaN(at) || nowMs - at > windowMs) continue;
       const key = `${project}/${act.entity_key}`;
+      if (claimed.has(key)) continue;
       const task = taskMap.get(key);
       if (!task || task.status_key === "done") continue;
       const existing = recentMap.get(key);
       if (!existing || at > existing.timestamp) {
         recentMap.set(key, { project: task.project, code: task.code, title: task.title, timestamp: at });
       }
-    }
-  }
-
-  // 2. 等 Lead：status_key 为 review 的卡。
-  const reviewItems: LeadFocusItem[] = [];
-  // 3. 等你：needs_human 存在且未回答（无 answered_at）、asked_by 为本团队 Lead 的卡。
-  const waitingYouItems: LeadFocusItem[] = [];
-
-  for (const task of tasks) {
-    if (task.status_key === "review") {
-      const ts = Date.parse(task.updated_at);
-      reviewItems.push({ project: task.project, code: task.code, title: task.title, timestamp: Number.isNaN(ts) ? 0 : ts });
-    }
-    const nh = task.needs_human;
-    if (nh && !nh.answered_at.trim() && leadActorSet.has(normalizeActor(nh.asked_by))) {
-      const askedTs = Date.parse(nh.asked_at);
-      const updatedTs = Date.parse(task.updated_at);
-      const ts = !Number.isNaN(askedTs) ? askedTs : (!Number.isNaN(updatedTs) ? updatedTs : 0);
-      waitingYouItems.push({ project: task.project, code: task.code, title: task.title, timestamp: ts });
     }
   }
 
