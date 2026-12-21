@@ -34,6 +34,9 @@
 .adventure-team { grid-area:team; position:relative; z-index:1; display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:1px solid var(--ui-border); border-radius:var(--radius-s,6px); background:var(--ui-panel); color:inherit; cursor:pointer; }
 .adventure-team:hover { background:color-mix(in srgb,var(--ui-fg) 8%,var(--ui-panel)); }
 .adventure-project-name { cursor:text; }
+.adventure-rename { display:inline-flex; align-items:center; justify-content:center; padding:0; border:0; background:transparent; color:var(--ui-muted); margin-left:4px; vertical-align:middle; cursor:pointer; opacity:0; }
+.adventure-card:hover .adventure-rename, .adventure-card:focus-within .adventure-rename, .adventure-rename:focus-visible { opacity:1; }
+@media (hover: none) { .adventure-rename { opacity:1; } }
 .adventure-project-original { margin-left:6px; font-size:10px; font-weight:400; color:var(--ui-muted); }
 .adventure-project-input { width:100%; min-width:0; padding:1px 4px; border:1px solid var(--ui-accent); border-radius:var(--radius-s,6px); background:var(--ui-panel); color:var(--ui-fg); font:inherit; }
 .adventure-open { grid-area:open; position:static; display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:1px solid var(--ui-border); border-radius:var(--radius-s,6px); background:var(--ui-panel); color:inherit; cursor:pointer; }
