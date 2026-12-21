@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { X, ArrowUpRight, Crown, Server, Users } from "lucide-react";
+import { X, ArrowUpRight, Crown, Server, Users, Pencil } from "lucide-react";
 import { Button } from "./ui/button";
 import TeamMemberAvatar, { teamAvatarShirt } from "./TeamMemberAvatar";
 import { isLeadMember } from "../lib/agentSessions";
@@ -98,13 +98,13 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
               else if (event.key === "Escape") { event.preventDefault(); cancelled.current = true; setEditing(undefined); }
             }}/> : <>{projectTitle}{aliased && <small className="adventure-project-original">{project}</small>}</>;
           const renameProps = {
-            title: "双击改名",
             onDoubleClick: (event: MouseEvent) => { event.preventDefault(); startRename(project); },
           };
           return <section key={project} aria-label={projectTitle} className={`adventure-card${solo ? " is-solo" : ""}`}>
             {solo ? null : <div className="adventure-card-head">
               {leads.length ? null : <span className="adventure-avatar is-vacant" aria-hidden="true"><VacantSeat/></span>}
-              <h3 className="adventure-project-name" {...renameProps}>{name}</h3>
+              <h3 className="adventure-project-name" {...renameProps}>{name}{!isEditing && <button type="button" className="adventure-rename" aria-label={`改名 ${projectTitle}`} title={`改名 ${projectTitle}`}
+                onClick={event => { event.stopPropagation(); startRename(project); }}><Pencil size={12} aria-hidden="true"/></button>}</h3>
             </div>}
             {leads.length ? leads.map(({ member, key, display, server, status, avatar }) => <div key={key} className="adventure-lead-row">
               <div className="adventure-lead">
@@ -113,7 +113,8 @@ export default function AdventurePanel({ service, servers, sessions, avatarTheme
                   <Crown className="adventure-crown" size={solo ? 14 : 10} aria-hidden="true"/>
                 </span>
                 <span className="adventure-identity">
-                  {solo ? <h3 className="adventure-project-name" {...renameProps}>{name}</h3> : <strong>{display.title}</strong>}
+                  {solo ? <h3 className="adventure-project-name" {...renameProps}>{name}{!isEditing && <button type="button" className="adventure-rename" aria-label={`改名 ${projectTitle}`} title={`改名 ${projectTitle}`}
+                onClick={event => { event.stopPropagation(); startRename(project); }}><Pencil size={12} aria-hidden="true"/></button>}</h3> : <strong>{display.title}</strong>}
                   <small className="adventure-meta">
                     <span className="adventure-meta-agent">{[solo ? display.title : "", display.subtitle].filter(Boolean).join(" · ")}</span>
                     <span className="adventure-meta-machine"><Server size={10} aria-hidden="true"/>{display.machine ?? "机器未知"}</span>

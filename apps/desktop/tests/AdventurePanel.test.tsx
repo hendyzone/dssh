@@ -166,7 +166,7 @@ it("shows an empty seat and the next step when a project has no Lead", () => {
   expect(alpha.querySelector(".adventure-avatar.is-vacant")).toBeTruthy();
   expect(alpha.querySelector(".team-member-avatar")).toBeNull();
   expect(within(alpha).getByText("未登记 Lead")).toBeTruthy();
-  expect(within(alpha).queryByRole("button")).toBeNull();
+  expect(within(alpha).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["改名 alpha"]);
 });
 it("keeps tool · model and machine as two unbreakable chunks", () => {
   render(<AdventurePanel service={fixture()} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
@@ -207,7 +207,7 @@ it("renames a project in place on double click with Enter save, Esc cancel and c
   const service = fixture();
   const view = render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
   let heading = within(screen.getByRole("region", { name: "alpha" })).getByRole("heading", { level: 3 });
-  expect(heading.getAttribute("title")).toBe("双击改名");
+  expect(heading.getAttribute("title")).toBeNull();
   fireEvent.doubleClick(heading);
   let input = screen.getByRole("textbox", { name: "重命名 alpha" });
   fireEvent.change(input, { target: { value: "  阿尔法  " } });
@@ -233,6 +233,42 @@ it("renames a project in place on double click with Enter save, Esc cancel and c
   expect(screen.getByRole("region", { name: "alpha" })).toBeTruthy();
   expect(JSON.parse(localStorage.getItem(PROJECT_ALIAS_KEY)!)).toEqual({});
   view.unmount();
+});
+it("renames from the visible rename button and hides it while editing", () => {
+  const service = fixture();
+  render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
+  const alpha = screen.getByRole("region", { name: "alpha" });
+  const button = within(alpha).getByRole("button", { name: "改名 alpha" });
+  expect(button.getAttribute("title")).toBe("改名 alpha");
+  expect(button.querySelector(".lucide-pencil")).toBeTruthy();
+  expect(button.parentElement?.className).toBe("adventure-project-name");
+  fireEvent.click(button);
+  expect(screen.queryByRole("button", { name: "改名 alpha" })).toBeNull();
+  const input = screen.getByRole("textbox", { name: "重命名 alpha" });
+  fireEvent.change(input, { target: { value: "阿尔法" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const renamed = screen.getByRole("region", { name: "阿尔法" });
+  expect(within(renamed).getByRole("heading", { level: 3 }).textContent).toBe("阿尔法alpha");
+  expect(within(renamed).getByText("alpha", { selector: "small" })).toBeTruthy();
+  expect(within(renamed).getByRole("button", { name: "改名 阿尔法" })).toBeTruthy();
+});
+it("shows the rename button on multi-Lead card headers", () => {
+  const service = fixture();
+  const second = {...member("alpha", "Lead · claude"), email: "alpha-two@example.invalid", tmux: { id: "$9", created: 9, name: "alpha-two-lead" }};
+  service.snapshots.alpha.members.push(second);
+  render(<AdventurePanel service={service} servers={servers} sessions={[]} onOpen={vi.fn()} onClose={()=>{}}/>);
+  const alpha = screen.getByRole("region", { name: "alpha" });
+  expect(alpha.classList.contains("is-solo")).toBe(false);
+  const button = within(alpha).getByRole("button", { name: "改名 alpha" });
+  fireEvent.click(button);
+  expect(screen.queryByRole("button", { name: "改名 alpha" })).toBeNull();
+  const input = screen.getByRole("textbox", { name: "重命名 alpha" });
+  fireEvent.change(input, { target: { value: "阿尔法" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const renamed = screen.getByRole("region", { name: "阿尔法" });
+  expect(within(renamed).getByRole("heading", { level: 3 }).textContent).toBe("阿尔法alpha");
+  expect(within(renamed).getByText("alpha", { selector: "small" })).toBeTruthy();
+  expect(within(renamed).getByRole("button", { name: "改名 阿尔法" })).toBeTruthy();
 });
 it("trims aliases to 32 characters, persists across remount and lets multiple Leads share one renamed project", () => {
   const longAlias = "甲".repeat(40);
