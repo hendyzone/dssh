@@ -1646,7 +1646,8 @@ var Te = new TextDecoder(), P = class e {
 				let e = this.getModeCallback(1);
 				this.encoder.setOption(l.CURSOR_KEY_APPLICATION, e);
 			}
-			let i = e.key.length === 1 && e.key.charCodeAt(0) < 128 ? e.key.toLowerCase() : void 0, a = this.encoder.encode({
+			this.encoder.setOption(l.ALT_ESC_PREFIX, this.getModeCallback ? this.getModeCallback(1036) : !0);
+			let i = e.key.length === 1 && e.key.charCodeAt(0) < 128 ? e.altKey && !e.ctrlKey ? e.key : e.key.toLowerCase() : void 0, a = this.encoder.encode({
 				action: r,
 				key: t,
 				mods: n,

@@ -1034,8 +1034,7 @@ describe('InputHandler', () => {
       simulateKey(container, createKeyEvent('KeyA', 'a', { alt: true }));
 
       expect(dataReceived.length).toBe(1);
-      // Alt+A often produces ESC a or similar
-      expect(dataReceived[0].length).toBeGreaterThan(0);
+      expect(dataReceived[0]).toBe('\x1ba');
     });
   });
 

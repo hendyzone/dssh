@@ -574,13 +574,21 @@ export class InputHandler {
         const appCursorMode = this.getModeCallback(1);
         this.encoder.setOption(KeyEncoderOption.CURSOR_KEY_APPLICATION, appCursorMode);
       }
+      // Alt+letter sends ESC plus the letter. The encoder starts with this off, although
+      // terminals have it on by default (DEC mode 1036); without it Alt+M arrives as "m".
+      this.encoder.setOption(
+        KeyEncoderOption.ALT_ESC_PREFIX,
+        this.getModeCallback ? this.getModeCallback(1036) : true
+      );
 
       // For letter/number keys, even with modifiers, pass the base character
       // This helps the encoder produce correct control sequences (e.g., Ctrl+A = 0x01)
       // For special keys (Enter, Arrow keys, etc.), don't pass utf8
       const utf8 =
         event.key.length === 1 && event.key.charCodeAt(0) < 128
-          ? event.key.toLowerCase() // Use lowercase for consistency
+          ? event.altKey && !event.ctrlKey
+            ? event.key // Alt+Shift+M must stay different from Alt+M
+            : event.key.toLowerCase() // Use lowercase for consistency
           : undefined;
 
       const encoded = this.encoder.encode({
