@@ -39,6 +39,7 @@ import { createPathLinkProvider } from "../lib/pathLinks";
 import { createHttpUrlLinkProvider } from "../lib/httpUrlLinks";
 import { openExternalHttpUrl, sanitizeHttpUrl } from "../lib/openExternalHttpUrl";
 import { selectedPage, type PageTarget } from "../lib/webPages";
+import { hiddenLinkAt } from "../lib/terminalLinkAt";
 import { createTransfer, formatTransferSize, subscribeTransfers, transferPercent, waitForTransferListener } from "../lib/transfers";
 import { downloadCandidate, isRemoteFile, parentPath, type RemoteDownloadCandidate, type RemoteEntry } from "../lib/terminalDownload";
 import TerminalDownloadNotice, { type TerminalDownloadNotice as DownloadNotice } from "./TerminalDownloadNotice";
@@ -557,7 +558,7 @@ export default function TerminalView({
         theme,
         suppressMouseReport: (event: MouseEvent) => {
           if (event.ctrlKey || event.metaKey) return true;
-          if (event.button === 2 && (hoveredHttpUrlRef.current || hoveredPathTargetRef.current)) return true;
+          if (event.button === 2 && (hoveredHttpUrlRef.current || hoveredPathTargetRef.current || hiddenLinkAt(t, event))) return true;
           return false;
         },
         onLinkClick: (url, event: MouseEvent) => {
@@ -1214,6 +1215,8 @@ export default function TerminalView({
             x: event.clientX,
             y: event.clientY,
             selection,
+            // Fixed at click time: a later mouse move must not change the target.
+            link: hiddenLinkAt(termRef.current, event.nativeEvent) ?? hoveredHttpUrlRef.current,
           });
           void prepareDownload(selection);
         }}
@@ -1228,7 +1231,7 @@ export default function TerminalView({
         />
       )}
       {menu && (() => {
-        const browserRaw = hoveredHttpUrlRef.current ?? menu.selection ?? (menuPage?.kind === "url" ? menuPage.url : "");
+        const browserRaw = menu.link ?? menu.selection ?? (menuPage?.kind === "url" ? menuPage.url : "");
         const browserHref = sanitizeHttpUrl(browserRaw);
         return (
         <TerminalContextMenu
@@ -1236,6 +1239,11 @@ export default function TerminalView({
           onOpenInBrowser={browserHref ? () => {
             closeMenu();
             void openExternalHttpUrl(browserHref);
+          } : undefined}
+          onCopyLink={menu.link ? () => {
+            const link = menu.link!;
+            closeMenu();
+            void writeClipboardText(link);
           } : undefined}
           onOpenPage={onOpenPage && menuPage && menuPage.kind !== "url" &&
             (!local && connectionState === "connected")

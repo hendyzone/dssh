@@ -33,6 +33,8 @@ vi.mock("ghostty-web", () => ({
       this.options = options;
       mocks.instances.push(this);
     }
+    providers: any[] = [];
+    registerLinkProvider(provider: any) { this.providers.push(provider); }
     loadAddon() {}
     open(root: HTMLElement) {
       this.root = root;
@@ -1076,4 +1078,91 @@ it("Ctrl Shift C fetches tmux text only when no local selection exists",async()=
  fireEvent.keyDown(view.container.querySelector("canvas")!,{key:"C",ctrlKey:true,shiftKey:true});await settle();
  expect(writeText).toHaveBeenCalledWith("remote selection");
  Reflect.deleteProperty(navigator,"clipboard");
+});
+
+/** Gives the mocked terminal one OSC 8 link on row 0, columns 2-5, in 10x20 cells. */
+const addHiddenLink = (terminal: any, href: string) => {
+  terminal.element = terminal.root;
+  terminal.renderer = { charWidth: 10, charHeight: 20 };
+  terminal.wasmTerm = {
+    getHyperlinkUri: (row: number, col: number) => row === 0 && col >= 2 && col <= 5 ? href : null,
+    getScrollbackHyperlinkUri: () => null,
+    getScrollbackLength: () => 0,
+    getCursor: () => null,
+  };
+};
+const onLink = { clientX: 35, clientY: 10 };
+const offLink = { clientX: 75, clientY: 10 };
+
+const renderWithClipboard = async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const view = render(<TerminalView {...props} />);
+  await settle();
+  mocks.instances[0].getSelection.mockReturnValue("");
+  return { writeText, canvas: view.container.querySelector("canvas")! };
+};
+
+it("copies the address of a hidden link from the context menu, fixed at click time", async () => {
+  const { writeText, canvas } = await renderWithClipboard();
+  addHiddenLink(mocks.instances[0], "https://example.com/hidden?a=1");
+  fireEvent.contextMenu(canvas, onLink);
+  expect(screen.getByRole("menuitem", { name: "在浏览器中打开" })).toBeTruthy();
+  fireEvent.mouseMove(canvas, offLink);
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制链接" }));
+  await settle();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("https://example.com/hidden?a=1");
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getByText("已复制到本机剪贴板，可直接 Ctrl+V 粘贴。")).toBeTruthy();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("copies a visible address from the context menu, and a hidden link wins over it", async () => {
+  const { writeText, canvas } = await renderWithClipboard();
+  const terminal = mocks.instances[0];
+  const visible = "https://example.com/visible";
+  terminal.buffer = { active: { length: 1, getLine: () => ({
+    length: visible.length,
+    isWrapped: false,
+    translateToString: () => visible,
+    getCell: (x: number) => ({ getChars: () => visible[x], getWidth: () => 1, getCodepoint: () => visible.charCodeAt(x), getHyperlinkId: () => 0 }),
+  }) } };
+  const provider = terminal.providers.at(-2);
+  let links: any[] = [];
+  provider.provideLinks(0, (found: any[]) => { links = found; });
+  expect(links).toHaveLength(1);
+  act(() => links[0].hover(true));
+  fireEvent.contextMenu(canvas, offLink);
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制链接" }));
+  await settle();
+  expect(writeText).toHaveBeenLastCalledWith(visible);
+
+  addHiddenLink(terminal, "https://example.com/hidden");
+  act(() => links[0].hover(true));
+  fireEvent.contextMenu(canvas, onLink);
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制链接" }));
+  await settle();
+  expect(writeText).toHaveBeenLastCalledWith("https://example.com/hidden");
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("offers no link entry without a link, even for a selected address", async () => {
+  const { canvas } = await renderWithClipboard();
+  addHiddenLink(mocks.instances[0], "https://example.com/hidden");
+  mocks.instances[0].getSelection.mockReturnValue("https://example.com/selected");
+  fireEvent.contextMenu(canvas, offLink);
+  expect(screen.getByRole("menuitem", { name: "在浏览器中打开" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: "复制链接" })).toBeNull();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("keeps the right button from the program only on a hidden link", async () => {
+  render(<TerminalView {...props} />);
+  await settle();
+  const terminal = mocks.instances[0];
+  addHiddenLink(terminal, "https://example.com/hidden");
+  const suppressed = (init: MouseEventInit) => terminal.options.suppressMouseReport(new MouseEvent("mousedown", init));
+  expect(suppressed({ button: 2, ...onLink })).toBe(true);
+  expect(suppressed({ button: 2, ...offLink })).toBe(false);
+  expect(suppressed({ button: 0, ...onLink })).toBe(false);
 });
