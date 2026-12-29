@@ -70,7 +70,8 @@ pub fn attach_command(target: &Target) -> Result<String, String> {
     if !valid_id(&target.id, '$') {
         return Err("无效的 tmux 会话 ID".into());
     }
-    Ok(format!("unset TMUX; command -v tmux >/dev/null 2>&1 || {{ printf 'tmux is not installed\\n'; exit 127; }}; {} tmux set-option -t {} mouse on || exit $?; exec env TERM_PROGRAM=ghostty COLORTERM=truecolor tmux attach-session -t {}", identity_guard(target), quote(&target.id), quote(&target.id)))
+    // tmux forwards OSC 8 links only to a client with "hyperlinks"; the check skips a tmux without -T. One word: zsh does not split.
+    Ok(format!("unset TMUX; command -v tmux >/dev/null 2>&1 || {{ printf 'tmux is not installed\\n'; exit 127; }}; {} tmux set-option -t {} mouse on || exit $?; exec env TERM_PROGRAM=ghostty COLORTERM=truecolor tmux $(tmux -Thyperlinks -V >/dev/null 2>&1 && printf %s -Thyperlinks) attach-session -t {}", identity_guard(target), quote(&target.id), quote(&target.id)))
 }
 fn identity_guard(target: &Target) -> String {
     format!("[ \"$(tmux display-message -p -t {} '#{{session_created}}' 2>/dev/null)\" = {} ] || {{ printf 'tmux session no longer exists; refresh the session list\\n' >&2; exit 1; }};",quote(&target.id),quote(&target.created.to_string()))
@@ -449,6 +450,53 @@ mod tests {
         assert!(cmd.contains("session_created"));
         assert!(cmd.contains("attach-session -t '$1'"));
         assert!(!cmd.contains("attach-session -d"));
+        assert!(cmd.ends_with("tmux $(tmux -Thyperlinks -V >/dev/null 2>&1 && printf %s -Thyperlinks) attach-session -t '$1'"));
+        // validate_attach_command splits on this marker, also in the member form.
+        let target = Target { id: "$1".into(), created: 42 };
+        for workdir in [None, Some("/repo")] {
+            let full = match workdir {
+                Some(root) => crate::collaboration::member_attach_command(&target, root).unwrap(),
+                None => cmd.clone(),
+            };
+            assert_eq!(full.matches("; exec env ").count(), 1);
+            let check = validate_attach_command(&target, workdir).unwrap();
+            assert!(check.ends_with("; true") && !check.contains("attach-session") && !check.contains("hyperlinks"));
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn attach_asks_for_hyperlinks_only_where_tmux_knows_the_option() {
+        use std::os::unix::fs::PermissionsExt;
+        let command = attach_command(&Target { id: "$1".into(), created: 42 }).unwrap();
+        // `exec env` needs an executable, so the fake tmux is a script on PATH.
+        let directory = std::env::temp_dir().join(format!("dssh-fake-tmux-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let fake = directory.join("tmux");
+        std::fs::write(&fake, r#"#!/bin/sh
+case "$1 $2" in
+  "display-message "*) echo 42 ;;
+  "set-option "*) ;;
+  "-Thyperlinks -V") [ "$FAKE_TMUX_HAS_T" = 1 ] || { echo 'unknown option' >&2; exit 1; }; echo 'tmux 3.4' ;;
+  *) printf '%s\n' "$@" ;;
+esac
+"#).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", directory.display(), std::env::var("PATH").unwrap());
+        for (has_option, expected) in [
+            ("1", &["-Thyperlinks", "attach-session", "-t", "$1"][..]),
+            ("0", &["attach-session", "-t", "$1"][..]),
+        ] {
+            let output = std::process::Command::new("sh")
+                .args(["-c", &command])
+                .env("PATH", &path)
+                .env("FAKE_TMUX_HAS_T", has_option)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let arguments = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(arguments.lines().collect::<Vec<_>>(), expected);
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
     }
     #[test]
     fn parses_sessions_and_panes() {
