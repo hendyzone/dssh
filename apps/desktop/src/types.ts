@@ -1,3 +1,4 @@
+import type { Shortcuts } from "./lib/shortcuts";
 /** 服务器条目（与后端 ServerRecord 对应，不含明文密钥） */
 export interface ServerEntry {
   kind?: "local";
@@ -65,6 +66,8 @@ export interface AppSettings {
   /** Adventure avatar artwork theme (default people). */
   teamAvatarTheme?: TeamAvatarTheme;
   reuseTmuxTabs?: boolean;
+  /** 应用快捷键；缺省全部未设置，见 lib/shortcuts.ts */
+  shortcuts?: Shortcuts;
   themeId: string;
   fontSize: number;
   fontFamily: string;

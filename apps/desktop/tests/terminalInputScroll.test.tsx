@@ -19,6 +19,7 @@ function setup() {
     terminal as unknown as Terminal,
     root,
     () => enabled,
+    () => ({ closePane: "Ctrl+W", nextTab: "Ctrl+Tab", switchTab: "Ctrl" }),
   );
   return {
     root,
@@ -67,7 +68,7 @@ it("preserves browsing, copying, modifier keys, and application shortcuts", () =
     { key: "c", ctrlKey: true, shiftKey: true },
     { key: "c", metaKey: true },
     { key: "v", ctrlKey: true },
-    { key: "Tab", ctrlKey: true },
+    { key: "Tab", code: "Tab", ctrlKey: true },
     { key: "w", ctrlKey: true },
     { key: "1", ctrlKey: true },
     { key: "PageUp", shiftKey: true },
@@ -80,6 +81,16 @@ it("preserves browsing, copying, modifier keys, and application shortcuts", () =
   expect(env.terminal.scrollToBottom).not.toHaveBeenCalled();
   expect(env.terminal.viewportY).toBe(20);
   env.dispose();
+});
+
+it("treats unassigned combinations as terminal input", () => {
+  const root = document.createElement("div");
+  const terminal = { viewportY: 20, scrollToBottom: vi.fn(), paste: vi.fn() };
+  const dispose = trackTerminalInputScroll(terminal as unknown as Terminal, root, () => true);
+  for (const key of ["b", "w", "t", "1"])
+    root.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true }));
+  expect(terminal.scrollToBottom).toHaveBeenCalledTimes(4);
+  dispose();
 });
 
 it("supports programmatic paste and removes its hooks on disposal", () => {

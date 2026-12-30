@@ -13,6 +13,7 @@ import { LOCAL_SHELL } from "../src/lib/localShell";
 const teamServiceMock=vi.hoisted(()=>({url:"",projects:[] as string[],status:{state:"online",token_configured:true},snapshots:{}}));
 vi.mock("../src/lib/teamService",()=>({useTeamService:()=>teamServiceMock}));
 const terminalMock = vi.hoisted(() => ({ connected: false }));
+const settingsMock = vi.hoisted(() => ({ shortcuts: undefined as Record<string, string> | undefined }));
 const officeMock=vi.hoisted(()=>({exists:false,visible:true,collect:vi.fn(),mail:vi.fn(),publish:vi.fn(),snapshot:{version:1,themeId:"one-light",animationEnabled:true,mailAvailability:"unavailable",projects:[]}}));
 vi.mock("../src/lib/useOfficeMail",()=>({useOfficeMail:(options:unknown)=>{officeMock.mail(options);return undefined}}));
 vi.mock("../src/lib/useTeamOffice",()=>({useTeamOffice:(options:unknown)=>{officeMock.collect(options);return officeMock.snapshot}}));
@@ -46,6 +47,7 @@ vi.mock("../src/store", () => ({
     themeId: "tokyo-night",
     fontSize: 14,
     fontFamily: "monospace",
+    shortcuts: settingsMock.shortcuts,
   }),
   saveSettings: vi.fn(),
   upsertServer: vi.fn(),
@@ -90,6 +92,7 @@ vi.mock("../src/components/ForwardPanel", () => ({ default: () => null }));
 beforeEach(() => {
   teamServiceMock.url="";teamServiceMock.projects=[];teamServiceMock.snapshots={};
   terminalMock.connected = false;
+  settingsMock.shortcuts = { newTab: "Ctrl+T", closePane: "Ctrl+W", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab", switchTab: "Ctrl" };
   officeMock.exists=false;officeMock.visible=true;officeMock.collect.mockClear();officeMock.mail.mockClear();officeMock.publish.mockClear();
   vi.mocked(invoke).mockReset().mockResolvedValue([]);
   vi.mocked(deleteServer).mockReset().mockResolvedValue(undefined);
@@ -115,7 +118,7 @@ it("opens a web tab, preserves the terminal and switches/closes with tab shortcu
   expect(screen.getAllByRole("tab")).toHaveLength(2);
   expect(screen.queryByRole("button", { name: "左右分屏" })).toBeNull();
   expect(view.container.querySelector("textarea")?.dataset.active).toBe("false");
-  fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
   expect(screen.getByLabelText("Terminal input").dataset.active).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "预览测试 HTML" }));
   expect(screen.getAllByRole("tab")).toHaveLength(2);
@@ -469,12 +472,12 @@ it("cycles tabs in both directions including reverse wraparound", async () => {
   expect(tabs()[0].classList.contains("active")).toBe(true);
   // Three tabs distinguish forward from backward traversal.
   fireEvent.doubleClick(container.querySelector(".server-item")!);
-  key(window, { key: "Tab", ctrlKey: true, shiftKey: true });
+  key(window, { key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true });
   expect(tabs()[1].classList.contains("active")).toBe(true);
   key(window, { key: "1", ctrlKey: true });
-  key(window, { key: "Tab", ctrlKey: true, shiftKey: true });
+  key(window, { key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true });
   expect(tabs()[2].classList.contains("active")).toBe(true);
-  key(window, { key: "Tab", ctrlKey: true });
+  key(window, { key: "Tab", code: "Tab", ctrlKey: true });
   expect(tabs()[0].classList.contains("active")).toBe(true);
 });
 
@@ -567,6 +570,44 @@ it("handles terminal application shortcuts before they can reach a remote encode
   key(input, { key: "t", ctrlKey: true });
   expect(encodeRemote).not.toHaveBeenCalled();
   expect(document.querySelector(".server-picker")).toBeTruthy();
+});
+
+it("assigns no shortcut by default and leaves the keys to the terminal", async () => {
+  settingsMock.shortcuts = undefined;
+  const { container } = await setup();
+  const input = screen.getAllByLabelText("Terminal input")[1];
+  const encodeRemote = vi.fn();
+  input.addEventListener("keydown", encodeRemote);
+  for (const [value, code] of [["b", "KeyB"], ["w", "KeyW"], ["t", "KeyT"], ["1", "Digit1"], ["Tab", "Tab"]])
+    expect(key(input, { key: value, code, ctrlKey: true })).toBe(true);
+  expect(encodeRemote).toHaveBeenCalledTimes(5);
+  expect(container.querySelectorAll(".tab")).toHaveLength(2);
+  expect(document.querySelector(".server-picker")).toBeNull();
+  expect(screen.getByRole("button", { name: "新建标签" }).title).toBe("新建标签");
+});
+
+it("keeps an unassigned ⌘W from reaching the window menu", async () => {
+  settingsMock.shortcuts = undefined;
+  const { container } = await setup();
+  const meta = { key: "w", code: "KeyW", metaKey: true };
+  expect(key(window, meta)).toBe(false);
+  expect(key(screen.getAllByLabelText("Terminal input")[1], meta)).toBe(false);
+  fireEvent.click(screen.getByTitle("设置"));
+  expect(key(document.activeElement!, meta)).toBe(false);
+  expect(container.querySelectorAll(".tab")).toHaveLength(2);
+});
+
+it("runs assigned actions, without repeating a held close", async () => {
+  settingsMock.shortcuts = { switchTab: "Alt", previousTab: "F6", closePane: "Ctrl+W" };
+  const { container } = await setup();
+  const active = () => [...container.querySelectorAll(".tab")].findIndex((tab) => tab.classList.contains("active"));
+  key(window, { key: "1", code: "Digit1", altKey: true });
+  expect(active()).toBe(0);
+  key(window, { key: "F6", code: "F6" });
+  expect(active()).toBe(1);
+  expect(key(window, { key: "w", code: "KeyW", ctrlKey: true, repeat: true })).toBe(false);
+  expect(container.querySelectorAll(".tab")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "新建标签" }).title).toBe("新建标签");
 });
 
 it("leaves normal terminal control keys to the remote encoder", async () => {

@@ -13,6 +13,7 @@ import CollaborationSettings from "./CollaborationSettings";
 import UpdateSettingsSection from "./UpdateSettingsSection";
 import SidePanelSettings from "./SidePanelSettings";
 import PluginSettings from "./PluginSettings";
+import ShortcutSettings from "./ShortcutSettings";
 import { enabledPanelIds, isPluginEnabled, setPluginEnabled } from "../lib/plugins";
 import { settingsLayout } from "../lib/sidePanelLayout";
 import type { UpdateOffer } from "../lib/appUpdater";
@@ -27,7 +28,7 @@ import type { AppSettings, SyncTestResult, ServerEntry } from "../types";
 import { isComposingKey } from "../lib/keyboard";
 import { useDialogFocus } from "../lib/useDialogFocus";
 
-type Section = "appearance" | "side" | "sync" | "plugins" | "team" | "update";
+type Section = "appearance" | "side" | "shortcuts" | "sync" | "plugins" | "team" | "update";
 
 interface Props {
   teamPluginEnabled?: boolean;
@@ -212,6 +213,7 @@ export default function SettingsModal({
           <TabsList className="settings-nav" aria-label="设置分类">
             <TabsTrigger value="appearance">外观</TabsTrigger>
             <TabsTrigger value="side">侧栏</TabsTrigger>
+            <TabsTrigger value="shortcuts">快捷键</TabsTrigger>
             <TabsTrigger value="sync">同步</TabsTrigger>
             <TabsTrigger value="plugins">插件</TabsTrigger>
             {flags.team && <TabsTrigger value="team">团队</TabsTrigger>}
@@ -221,6 +223,10 @@ export default function SettingsModal({
             <TabsContent value="side" className="settings-section">
               <SidePanelSettings layout={settingsLayout(settings)} availablePanels={enabledPanelIds(flags)}
                 onChange={layout => onChange({...settings, panelLayout: layout})}/>
+            </TabsContent>
+            <TabsContent value="shortcuts" className="settings-section">
+              <ShortcutSettings shortcuts={settings.shortcuts}
+                onChange={shortcuts => onChange({...settings, shortcuts})}/>
             </TabsContent>
             <TabsContent value="plugins" className="settings-section">
               <PluginSettings flags={flags} onChange={(id, enabled) => onChange(setPluginEnabled(settings, id, enabled))}

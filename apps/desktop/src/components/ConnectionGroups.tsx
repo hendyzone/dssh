@@ -24,6 +24,7 @@ export function ConnectionTabStrip({
   onEdit,
   onCreate,
   onNewTab,
+  newTabShortcut,
   onMove,
 }: {
   tabs: TabInfo[];
@@ -34,6 +35,7 @@ export function ConnectionTabStrip({
   onEdit: (group: ConnectionGroup) => void;
   onCreate: () => void;
   onNewTab: () => void;
+  newTabShortcut?: string;
   onMove: (tabId: string, groupId?: string) => void;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
@@ -140,7 +142,7 @@ export function ConnectionTabStrip({
         size="sm"
         className="tab-new"
         aria-label="新建标签"
-        title="新建标签 (⌘T / Ctrl+T)"
+        title={newTabShortcut ? `新建标签 (${newTabShortcut})` : "新建标签"}
         onClick={onNewTab}
       >
         <Plus size={16} aria-hidden="true" />

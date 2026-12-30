@@ -1,17 +1,19 @@
 import type { Terminal } from "ghostty-web";
-import { isAppShortcut, isComposingKey } from "./keyboard";
+import { isComposingKey } from "./keyboard";
+import { matchShortcut } from "./shortcuts";
 
 /** Return to the live cursor for user input, never for PTY output or replies. */
 export function trackTerminalInputScroll(
   terminal: Terminal,
   root: HTMLElement,
   canInput: () => boolean,
+  shortcuts: () => unknown = () => undefined,
 ) {
   const reveal = () => {
     if (canInput()) terminal.scrollToBottom();
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || isAppShortcut(event) || event.metaKey) return;
+    if (event.defaultPrevented || event.metaKey || matchShortcut(event, shortcuts())) return;
     // Copying and browsing history should preserve the viewport. Paste is
     // handled when its content arrives, including asynchronous screenshot uploads.
     if (

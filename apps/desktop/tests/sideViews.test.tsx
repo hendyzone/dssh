@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
-import { isAppShortcut } from "../src/lib/keyboard";
 import { defaultLayout } from "../src/lib/sidePanelLayout";
 import {
   closeSide,
@@ -83,6 +82,7 @@ vi.mock("../src/store", () => ({
     },
   ],
   loadSettings: () => ({
+    shortcuts: { toggleLeftSidebar: "Ctrl+B", toggleRightSidebar: "Ctrl+Alt+B" },
     themeId: "tokyo-night",
     fontSize: 14,
     fontFamily: "monospace",
@@ -175,12 +175,6 @@ it("pure sideViews helpers enforce one view per side, toggle, replace, close and
   // openSideView opens on the view's side even if already closed
   state = openSideView(state, layout, "tasks");
   expect(state.right).toBe("tasks");
-});
-
-it("recognizes Ctrl+B and Ctrl+Alt+B as app shortcuts", () => {
-  expect(isAppShortcut(new KeyboardEvent("keydown", { key: "b", ctrlKey: true }))).toBe(true);
-  expect(isAppShortcut(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, altKey: true }))).toBe(true);
-  expect(isAppShortcut(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, shiftKey: true }))).toBe(false);
 });
 
 it("toggles, replaces, highlights at most one per side, and persists across App remount", async () => {

@@ -104,11 +104,8 @@ import FileBookmarks from "./components/FileBookmarks";
 import { bookmarkId, loadBookmarks, removeBookmark, saveBookmarks, toggleBookmark, pageTarget,
   type FileBookmark } from "./lib/bookmarks";
 import type { PageTarget, WebPage } from "./lib/webPages";
-import {
-  isAppShortcut,
-  isComposingKey,
-  isEditableTarget,
-} from "./lib/keyboard";
+import { isComposingKey, isEditableTarget } from "./lib/keyboard";
+import { matchShortcut, readShortcuts, shortcutLabel } from "./lib/shortcuts";
 import { useDialogFocus } from "./lib/useDialogFocus";
 import {
   deleteServer as deleteServerCmd,
@@ -182,6 +179,8 @@ export default function App() {
     setSettings(next);
     saveSettings(next);
   };
+  const newTabKey = readShortcuts(settings.shortcuts).newTab;
+  const newTabShortcut = newTabKey && shortcutLabel("newTab", newTabKey);
   // Left and right rails share one layout: side, order and visibility per panel.
   const panelLayout = useMemo(() => settingsLayout(settings), [settings.panelLayout]);
   const [sideViews, setSideViews] = useState<SideViewsState>(() =>
@@ -981,10 +980,17 @@ export default function App() {
     [railAvailable],
   );
 
-  // 全局快捷键：不处理复制、粘贴等文本快捷键，终端焦点也能响应本应用快捷键。
+  // 全局快捷键：只响应用户在设置里指定的组合键，其余按键原样交给终端和界面。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isComposingKey(event)) return;
+      // macOS 原生菜单把 ⌘W 绑定到“关闭窗口”；页面取消默认行为后菜单才不会触发。
+      // 终端本来就不编码 ⌘ 组合键，所以这里取消默认行为不影响输入。
+      if (
+        event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+        (event.key.toLowerCase() === "w" || event.code === "KeyW")
+      )
+        event.preventDefault();
       // 普通界面不执行浏览器的整页全选；编辑框和终端保留原有快捷键。
       if (
         (event.ctrlKey || event.metaKey) &&
@@ -1031,32 +1037,33 @@ export default function App() {
         event.target instanceof Element &&
         event.target.closest(".terminal-view");
       if (isEditableTarget(event.target) && !inTerminal) return;
-      if (!isAppShortcut(event)) return;
+      const match = matchShortcut(event, settings.shortcuts);
+      if (!match) return;
       // 在捕获阶段消费应用快捷键，避免终端先编码成控制字符发给远端。
       event.preventDefault();
       event.stopPropagation();
-      if (event.ctrlKey && event.key === "Tab") {
+      const { action } = match;
+      // 按住不放只让切换标签连续生效，避免一次按键关掉多个窗格。
+      if (event.repeat && action !== "nextTab" && action !== "previousTab") return;
+      if (action === "nextTab" || action === "previousTab") {
         if (displayTabs.length > 1) {
           const index = displayTabs.findIndex((tab) => tab.id === activeTabId);
-          const step = event.shiftKey ? -1 : 1;
+          const step = action === "previousTab" ? -1 : 1;
           setActiveTabId(displayTabs[(index + step + displayTabs.length) % displayTabs.length].id);
         }
-        return;
-      }
-      const key = event.key.toLowerCase();
-      if (key === "w") {
+      } else if (action === "closePane") {
         if (webPages.some(page => page.id === activeTabId)) { closePage(activeTabId!); return; }
         if (activeTabId) {
           const tab = tabs.find((item) => item.id === activeTabId);
           if (tab) closePane(tab.id, tab.activePane);
         }
-      } else if (key === "t") {
+      } else if (action === "newTab") {
         setServerPickerOpen(true);
-      } else if (key === "b") {
-        const side: PanelSide = event.altKey ? "right" : "left";
+      } else if (action === "toggleLeftSidebar" || action === "toggleRightSidebar") {
+        const side: PanelSide = action === "toggleRightSidebar" ? "right" : "left";
         applySideViews((prev) => toggleSide(prev, panelLayout, side, railAvailableSet));
-      } else if (/^[1-9]$/.test(event.key)) {
-        const tab = displayTabs[Number(event.key) - 1];
+      } else {
+        const tab = displayTabs[match.tab! - 1];
         if (tab) setActiveTabId(tab.id);
       }
     };
@@ -1081,6 +1088,7 @@ export default function App() {
     drawers.left,
     drawers.right,
     closeDrawers,
+    settings.shortcuts,
   ]);
 
   // ---- 服务器条目 ----
@@ -1654,6 +1662,7 @@ export default function App() {
               setGroupEditor({ groupId: group.id });
             }}
             onCreate={() => setGroupEditor({ tabId: activeTabId ?? undefined })}
+            newTabShortcut={newTabShortcut}
             onNewTab={() => setServerPickerOpen(true)}
             onMove={moveToGroup}
           />

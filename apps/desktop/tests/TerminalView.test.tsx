@@ -111,6 +111,22 @@ const props = {
   onBackendReady: vi.fn(),
 };
 
+it.each([
+  { where: "main window", extra: {}, withheld: false },
+  { where: "detached window", extra: { detachedId: "d" }, withheld: undefined },
+  { where: "mobile", extra: { mobile: true }, withheld: undefined },
+])("withholds an assigned shortcut from the terminal only where the app acts on it ($where)", async ({ extra, withheld }) => {
+  const settings = { ...props.settings, shortcuts: { newTab: "Ctrl+T" } };
+  mocks.invoke.mockImplementation(async (command: string) =>
+    command === "ssh_connect" || command === "tab_connect" ? "backend" : undefined);
+  const view = render(<TerminalView {...props} {...extra} settings={settings} />);
+  await settle();
+  const handler = mocks.instances[0].handler;
+  expect(handler(new KeyboardEvent("keydown", { key: "t", ctrlKey: true }))).toBe(withheld);
+  expect(handler(new KeyboardEvent("keydown", { key: "b", ctrlKey: true }))).toBeUndefined();
+  view.unmount();
+});
+
 it("passes local tmux identity and worktree to the PTY backend", async () => {
   mocks.invoke.mockImplementation(async command => command === "local_connect" ? "local-test" : undefined);
   const tmux = { id: "$9", created: 123, name: "worker" };

@@ -18,7 +18,8 @@ import { FitAddon, Terminal, init } from "ghostty-web";
 import wasmUrl from "ghostty-web/ghostty-vt.wasm?url";
 import { findImageAtPoint } from "../lib/kittyPreview";
 import { createEchoSuppressor, type EchoSuppressor } from "../lib/echoSuppress";
-import { isAppShortcut, isComposingKey } from "../lib/keyboard";
+import { isComposingKey } from "../lib/keyboard";
+import { matchShortcut } from "../lib/shortcuts";
 import { isLocalShell, quoteLocalPath } from "../lib/localShell";
 import { OSC7_HOOK } from "../lib/shellIntegration";
 import { restoreDirectoryCommand } from "../lib/workspaceRestore";
@@ -145,6 +146,8 @@ export default function TerminalView({
   // 滚轮处理每个事件都读最新设置，灵敏度/惯性过滤改动即时生效。
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  // Only the main window acts on shortcuts; elsewhere every key belongs to the terminal.
+  const shortcuts = () => (mobile || detachedId ? undefined : settingsRef.current.shortcuts);
   const onMobileFontSizeChangeRef = useRef(onMobileFontSizeChange);
   onMobileFontSizeChangeRef.current = onMobileFontSizeChange;
   const clipboardWriteRevision = useRef(0);
@@ -688,7 +691,7 @@ export default function TerminalView({
         });
       }
       cleanups.push(trackTerminalInputScroll(t, containerRef.current, () =>
-        !disposed && activeRef.current && inputEnabledRef.current && connectionStateRef === "connected"));
+        !disposed && activeRef.current && inputEnabledRef.current && connectionStateRef === "connected", shortcuts));
       const osc52 = createOsc52Scanner((text) => {
         if (!disposed && activeRef.current) void writeClipboardText(text);
       });
@@ -814,7 +817,7 @@ export default function TerminalView({
       t.attachCustomKeyEventHandler((event: KeyboardEvent) => {
         if (!inputEnabledRef.current || !activeRef.current) return true;
         if (isComposingKey(event)) return undefined;
-        if (isAppShortcut(event)) return false;
+        if (matchShortcut(event, shortcuts())) return false;
         if (connectionStateRef !== "disconnected") return undefined;
         if (
           event.type === "keydown" &&
