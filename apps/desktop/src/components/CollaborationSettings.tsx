@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { collaborationKey, collaborationMailHome, emptyProfile, loadCollaboration, resolveWorktree, saveCollaboration, useCollaboration, type CollaborationSession, type CollaborationProfile } from "../lib/collaboration";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -7,7 +7,7 @@ import TaskLookupSettings from "./TaskLookupSettings";
 import AgentGuide from "./AgentGuide";
 import "./Collaboration.css";
 
-export default function CollaborationSettings({sessions=[]}: {sessions?:CollaborationSession[]}) {
+export default function CollaborationSettings({sessions=[],pagePanel}: {sessions?:CollaborationSession[];pagePanel?:ReactNode}) {
   const choices=sessions.filter(s=>s.pane.tmux && s.backendId);
   const [paneId,setPaneId]=useState(choices[0]?.pane.id ?? "");
   const selected=choices.find(s=>s.pane.id===paneId);
@@ -26,6 +26,7 @@ export default function CollaborationSettings({sessions=[]}: {sessions?:Collabor
   );
   return <div className="collaboration-settings">
     <TeamServiceSettings/>
+    {pagePanel}
     <TaskLookupSettings/>
     <fieldset><legend>项目自动判定</legend><p>当前团队锁定优先，否则按在线团队名单中的精确终端身份匹配；多项目匹配时不识别。</p></fieldset>
     <details><summary>高级：按会话的 Agent 协作（邮件）</summary>

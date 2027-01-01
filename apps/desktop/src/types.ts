@@ -79,6 +79,8 @@ export interface AppSettings {
   panelLayout?: Record<string, {side: "left" | "right"; hidden: boolean; order: number}>;
   /** 额度面板要查询的服务器 id；未设置（undefined）表示查询全部已保存的远程服务器。 */
   quotaServerIds?: string[];
+  /** 「图解」面板显示的网页地址（http/https）；未设置则没有该面板。 */
+  pagePanelUrl?: string;
 }
 
 /** GitHub 仓库连通性检查结果（PAT 不会返回到前端或界面回显）。 */

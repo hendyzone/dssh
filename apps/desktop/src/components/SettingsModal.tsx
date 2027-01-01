@@ -13,6 +13,7 @@ import CollaborationSettings from "./CollaborationSettings";
 import UpdateSettingsSection from "./UpdateSettingsSection";
 import SidePanelSettings from "./SidePanelSettings";
 import PluginSettings from "./PluginSettings";
+import PagePanelSettings from "./PagePanelSettings";
 import ShortcutSettings from "./ShortcutSettings";
 import { enabledPanelIds, isPluginEnabled, setPluginEnabled } from "../lib/plugins";
 import { settingsLayout } from "../lib/sidePanelLayout";
@@ -221,7 +222,7 @@ export default function SettingsModal({
           </TabsList>
           <div className="settings-scroll">
             <TabsContent value="side" className="settings-section">
-              <SidePanelSettings layout={settingsLayout(settings)} availablePanels={enabledPanelIds(flags)}
+              <SidePanelSettings layout={settingsLayout(settings)} availablePanels={enabledPanelIds(flags, settings.pagePanelUrl)}
                 onChange={layout => onChange({...settings, panelLayout: layout})}/>
             </TabsContent>
             <TabsContent value="shortcuts" className="settings-section">
@@ -232,7 +233,9 @@ export default function SettingsModal({
               <PluginSettings flags={flags} onChange={(id, enabled) => onChange(setPluginEnabled(settings, id, enabled))}
                 onConfigureTeam={() => setSection("team")}/>
             </TabsContent>
-            {flags.team && <TabsContent value="team"><CollaborationSettings sessions={collaborationSessions}/></TabsContent>}
+            {flags.team && <TabsContent value="team"><CollaborationSettings sessions={collaborationSessions}
+              pagePanel={<PagePanelSettings value={settings.pagePanelUrl}
+                onChange={pagePanelUrl => onChange({...settings, pagePanelUrl})}/>}/></TabsContent>}
             {desktopFeatures && <TabsContent value="update" className="settings-section" hidden={section !== "update"} forceMount>
               <UpdateSettingsSection
                 onUpdateFound={(offer, linkOnly) => onUpdateFound?.(offer, linkOnly)}

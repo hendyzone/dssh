@@ -7,13 +7,15 @@ import type { PanelDefinition, PanelId, PanelSide } from "../lib/sidePanelLayout
 import "./IconRail.css";
 
 /** One generic icon rail; both sides use it and panels keep their contents untouched. */
-export default function IconRail({side, items, active, onSelect, onMove, onOpenSettings}: {
+export default function IconRail({side, items, active, onSelect, onMove, onOpenSettings, badges}: {
   side: PanelSide;
   items: PanelDefinition[];
   active: string | null;
   onSelect: (id: PanelId) => void;
   onMove: (id: PanelId, side: PanelSide, index: number) => void;
   onOpenSettings?: () => void;
+  /** A dot on the icon; the text replaces the icon's accessible name. */
+  badges?: Partial<Record<PanelId, string>>;
 }) {
   const [dragging, setDragging] = useState<PanelId | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -50,7 +52,7 @@ export default function IconRail({side, items, active, onSelect, onMove, onOpenS
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-sm" data-panel-icon={item.id}
                 className={active === item.id ? "active" : ""} aria-pressed={active === item.id}
-                aria-label={item.label} title={item.label}
+                aria-label={badges?.[item.id] ?? item.label} title={badges?.[item.id] ?? item.label}
                 draggable onDragStart={event => {
                   setDragging(item.id);
                   event.dataTransfer.effectAllowed = "move";
@@ -58,9 +60,10 @@ export default function IconRail({side, items, active, onSelect, onMove, onOpenS
                 }} onDragEnd={end}
                 onClick={() => onSelect(item.id)}>
                 <PanelIcon id={item.id}/>
+                {badges?.[item.id] && <span className="icon-rail-badge" aria-hidden="true"/>}
               </Button>
             </TooltipTrigger>
-            <TooltipContent side={side === "right" ? "left" : "right"} sideOffset={10}>{item.label}</TooltipContent>
+            <TooltipContent side={side === "right" ? "left" : "right"} sideOffset={10}>{badges?.[item.id] ?? item.label}</TooltipContent>
           </Tooltip>
         </div>
       ))}

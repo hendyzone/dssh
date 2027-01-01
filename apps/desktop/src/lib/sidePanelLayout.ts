@@ -3,7 +3,7 @@
 export type PanelSide = "left" | "right";
 export type PanelId =
   | "connections" | "sftp" | "tmux" | "team" | "adventure" | "forward"
-  | "tasks" | "changes" | "monitor" | "quota" | "collaboration";
+  | "tasks" | "changes" | "monitor" | "quota" | "collaboration" | "page";
 
 export interface PanelDefinition {
   id: PanelId;
@@ -18,6 +18,7 @@ export const PANEL_DEFINITIONS: PanelDefinition[] = [
   {id: "sftp", label: "文件 · SFTP", defaultSide: "right", defaultOrder: 200},
   {id: "tmux", label: "tmux 会话", defaultSide: "right", defaultOrder: 210},
   {id: "team", label: "团队 · 打开成员终端", defaultSide: "right", defaultOrder: 220},
+  {id: "page", label: "图解", defaultSide: "right", defaultOrder: 225},
   {id: "adventure", label: "冒险团", defaultSide: "right", defaultOrder: 230},
   {id: "forward", label: "端口转发", defaultSide: "right", defaultOrder: 240},
   {id: "tasks", label: "任务状态与提醒", defaultSide: "right", defaultOrder: 250},

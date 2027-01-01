@@ -1,10 +1,11 @@
 import type { AppSettings, PluginId } from "../types";
 import { COLLABORATION_KEY } from "./collaboration";
 import type { PanelId } from "./sidePanelLayout";
+import { parsePagePanelUrl } from "./pagePanel";
 
 export const BUILTIN_PLUGINS = [
   { id: "team", name: "团队协作", summary: "成员终端、任务看板、像素冒险团与邮件协作",
-    panels: ["team", "adventure", "collaboration"] },
+    panels: ["team", "page", "adventure", "collaboration"] },
   { id: "quota", name: "AI 模型额度", summary: "远端服务器 AI 工具用量与额度统计",
     panels: ["quota"] },
   { id: "imagePreview", name: "图片预览", summary: "悬停或点击终端里的图片编号与图片路径查看原图", panels: [] },
@@ -44,11 +45,15 @@ export function isPluginEnabled(
   return id === "team" && (Boolean(hint?.hasActiveTeamRuntime) || hasLegacyTeamConfig());
 }
 
-export function enabledPanelIds(flags: Partial<Record<PluginId, boolean>>): Set<PanelId> {
+export function enabledPanelIds(
+  flags: Partial<Record<PluginId, boolean>>,
+  pagePanelUrl?: string,
+): Set<PanelId> {
   const ids = new Set<PanelId>(["connections", "sftp", "tmux", "forward", "tasks", "changes", "monitor"]);
   for (const { id, panels } of BUILTIN_PLUGINS) {
     if (flags[id]) for (const panel of panels) ids.add(panel);
   }
+  if (!parsePagePanelUrl(pagePanelUrl)) ids.delete("page");
   return ids;
 }
 

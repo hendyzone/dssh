@@ -10,6 +10,7 @@ import {
   reportTask,
   removeTask,
 } from "../lib/taskStatus";
+import { registerTerminal } from "../lib/terminalRegistry";
 import { IconClose } from "./Icons";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -447,6 +448,17 @@ export default function TerminalView({
   const reconnectRef = useRef<(() => void) | null>(null);
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("connecting");
+
+  const connectionStateValue = useRef(connectionState);
+  connectionStateValue.current = connectionState;
+  useEffect(() => registerTerminal(session.id, text => {
+    const terminal = termRef.current;
+    if (!terminal || !backendRef.current || connectionStateValue.current !== "connected"
+      || !activeRef.current || !inputEnabledRef.current) return false;
+    terminal.paste(text);
+    terminal.focus();
+    return true;
+  }), [session.id]);
 
   useEffect(() => {
     onStateChangeRef.current = onStateChange;

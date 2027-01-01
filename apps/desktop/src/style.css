@@ -633,6 +633,7 @@ body {
   flex-shrink: 0;
   background: var(--ui-panelAlt);
 }
+.panel-dock[hidden] { display: none; }
 .panel-dock-left { order: -1; border-right: 1px solid var(--ui-border); }
 .app > .panel-dock-left { order: 0; }
 .panel-dock-right { border-left: 1px solid var(--ui-border); }

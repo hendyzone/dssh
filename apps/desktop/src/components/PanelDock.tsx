@@ -9,6 +9,7 @@ export default function PanelDock({
   drawer = false,
   onSideChange,
   notice,
+  hidden,
 }: {
   kind: string;
   children: ReactNode;
@@ -17,6 +18,8 @@ export default function PanelDock({
   drawer?: boolean;
   onSideChange?: (side: "left" | "right") => void;
   notice?: string;
+  /** Keep the contents mounted while the panel is closed. */
+  hidden?: boolean;
 }) {
   const drag = useRef<{
     started: boolean;
@@ -55,6 +58,7 @@ export default function PanelDock({
   return (
     <section
       ref={sizing.element}
+      hidden={hidden}
       style={{ width: sizing.width }}
       className={`panel-dock panel-dock-${side}${drawer ? " panel-dock-drawer is-drawer" : ""}${sizing.resizing ? " is-resizing" : ""}`}
       data-drawer={String(drawer)}

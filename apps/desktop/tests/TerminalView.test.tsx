@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import TerminalView from "../src/components/TerminalView";
 import { LOCAL_SHELL } from "../src/lib/localShell";
+import { insertIntoTerminal } from "../src/lib/terminalRegistry";
 import { PROGRAM_STATUS_REPLY } from "../src/lib/programStatus";
 import { focusTask, removeTask, taskSnapshot } from "../src/lib/taskStatus";
 
@@ -1181,4 +1182,24 @@ it("keeps the right button from the program only on a hidden link", async () => 
   expect(suppressed({ button: 2, ...onLink })).toBe(true);
   expect(suppressed({ button: 2, ...offLink })).toBe(false);
   expect(suppressed({ button: 0, ...onLink })).toBe(false);
+});
+
+it("lets the terminal registry fill the input only while connected and input is enabled", async () => {
+  mocks.invoke.mockImplementation(async (command: string) =>
+    command === "ssh_connect" || command === "tab_connect" ? "backend" : undefined);
+  const view = render(<TerminalView {...props} />);
+  expect(insertIntoTerminal("pane", "early")).toBe(false);
+  await settle();
+  const paste = mocks.instances[0].pastedData;
+  paste.mockClear();
+  expect(insertIntoTerminal("other", "x")).toBe(false);
+  expect(insertIntoTerminal("pane", "reply")).toBe(true);
+  expect(paste.mock.calls).toEqual([["reply"]]);
+  view.rerender(<TerminalView {...props} inputEnabled={false} />);
+  expect(insertIntoTerminal("pane", "blocked")).toBe(false);
+  view.rerender(<TerminalView {...props} active={false} />);
+  expect(insertIntoTerminal("pane", "blocked")).toBe(false);
+  expect(paste).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(insertIntoTerminal("pane", "gone")).toBe(false);
 });

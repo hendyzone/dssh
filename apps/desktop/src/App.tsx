@@ -42,6 +42,9 @@ import {
 import PanelPinButton from "./components/PanelPinButton";
 import CollaborationPanel from "./components/CollaborationPanel";
 import TeamPanel from "./components/TeamPanel";
+import PagePanel from "./components/PagePanel";
+import { pagePanelAddress } from "./lib/pagePanel";
+import { sessionTeamProject } from "./lib/tmuxGroups";
 import { useOfficeMail } from "./lib/useOfficeMail";
 import { officeActiveProject, type OfficeMailDirectory } from "./lib/teamOffice";
 import { useTeamOffice } from "./lib/useTeamOffice";
@@ -114,7 +117,7 @@ import {
   saveSettings,
   upsertServer,
 } from "./store";
-import { applyTheme, getTheme } from "./themes";
+import { applyTheme, getTheme, themeCategory } from "./themes";
 import type { AppSettings, ServerEntry, SessionInfo, TabInfo } from "./types";
 
 type ContextMenu = { tabId: string; x: number; y: number };
@@ -172,8 +175,8 @@ export default function App() {
   });
   const quotaPluginEnabled = isPluginEnabled(settings, "quota");
   const availablePanels = useMemo(
-    () => enabledPanelIds({ team: teamPluginEnabled, quota: quotaPluginEnabled }),
-    [teamPluginEnabled, quotaPluginEnabled],
+    () => enabledPanelIds({ team: teamPluginEnabled, quota: quotaPluginEnabled }, settings.pagePanelUrl),
+    [teamPluginEnabled, quotaPluginEnabled, settings.pagePanelUrl],
   );
   const updateSettings = (next: AppSettings) => {
     setSettings(next);
@@ -650,6 +653,14 @@ export default function App() {
       />
     ) : undefined;
   const teamTarget = resolveViewTarget("team");
+  // The page panel follows the focused terminal only, and only a real roster match.
+  const [pageWaiting, setPageWaiting] = useState(0);
+  const pageShown = availablePanels.has("page") && !panelLayout.page.hidden;
+  const pageProject = pageShown ? sessionTeamProject(collaborationPane, teamService) : undefined;
+  const pageSrc = pageProject
+    ? pagePanelAddress(settings.pagePanelUrl, pageProject,
+        themeCategory(getTheme(settings.themeId)) === "dark" ? "dark" : "light")
+    : undefined;
   const collabTarget = resolveViewTarget("collaboration");
   const monitorTarget = resolveViewTarget("monitor");
   const activeCollaboration=useActiveCollaboration(collaborationProfiles,collaborationPane,backendIds[collaborationPane?.id??""],paneCwds[collaborationPane?.id??""],teamPluginEnabled);
@@ -1367,12 +1378,14 @@ export default function App() {
       onSelect={toggleView}
       onMove={movePanel}
       onOpenSettings={side === "left" ? () => setShowSettings(true) : undefined}
+      badges={pageWaiting > 0 ? { page: `图解，${pageWaiting} 个问题等你` } : undefined}
     />
   );
 
   const renderSideView = (side: PanelSide) => {
     const view = side === "left" ? sideViews.left : sideViews.right;
-    if (!view) return null;
+    // The page panel has its own dock below, which outlives being closed.
+    if (!view || view === "page") return null;
     const sideDrawer = side === "left" ? drawers.left : drawers.right;
     if (view === "connections") {
       return (
@@ -1601,6 +1614,29 @@ export default function App() {
     );
   };
 
+  const renderPageDock = () => {
+    const open = isViewOpen("page");
+    if (!pageShown || (!open && !pageSrc)) return null;
+    const side = panelLayout.page.side;
+    return (
+      <PanelDock
+        kind="page"
+        side={side}
+        hidden={!open}
+        drawer={open && drawers[side]}
+        onSideChange={(next) => movePanelToSide("page", next)}
+      >
+        <PagePanel
+          onClose={() => closeViewSide(side)}
+          frame={pageSrc && pageProject ? {
+            src: pageSrc, project: pageProject, pane: collaborationPane,
+            service: teamService, onWaiting: setPageWaiting,
+          } : undefined}
+        />
+      </PanelDock>
+    );
+  };
+
   return (
     <div className={`app${linuxTitleBar ? " has-linux-titlebar" : ""}`}>
       <LinuxTitleBar />
@@ -1811,6 +1847,7 @@ export default function App() {
         )}
       </main>
       {renderSideView("right")}
+      {renderPageDock()}
       </div>
       {rail("right")}
       {pageMenu && (() => {

@@ -7,3 +7,4 @@
 .icon-rail .icon-rail-slot [data-panel-icon]:active{cursor:grabbing}
 .icon-rail.is-dragging .icon-rail-slot [data-panel-icon]{opacity:.75}
 .icon-rail-footer{margin-top:auto;display:flex;flex-direction:column;align-items:center;padding:2px 0}
+.icon-rail-badge{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#d19a66;pointer-events:none}
