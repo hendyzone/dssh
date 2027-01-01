@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { insertPageReply, parsePageMessage } from "../lib/pagePanel";
 import type { PaneTeamService } from "../lib/tmuxGroups";
 import type { SessionInfo } from "../types";
@@ -19,7 +19,8 @@ export function PageFrame(props: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const latest = useRef(props);
   latest.current = props;
-  useEffect(() => {
+  // Layout effect: listening before the frame can load, so its first message is never missed.
+  useLayoutEffect(() => {
     const { project, onWaiting } = latest.current;
     const receive = (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
